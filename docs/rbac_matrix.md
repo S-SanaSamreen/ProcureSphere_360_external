@@ -48,8 +48,10 @@ Legend: **C** = Create, **R** = Read, **U** = Update, **D** = Delete, **A** = Ap
 ## 3. Object-Level Scoping Rules
 
 - **Requester**: Restricted to items created by user or owned by user's assigned Department / Cost Center.
-- **Vendor User**: Enforced at database selector level (`Vendor.objects.filter(id=user.vendor_id)`). Bids from competing vendors return `403 Forbidden` / filtered out at ORM query level.
+- **Vendor User**: Enforced at database selector level (`Vendor.objects.filter(id=user.vendor_id)`). Bids from competing vendors return `403 Forbidden` / filtered out at ORM query level. Self-service portal endpoints (`/vendor/*`) block internal staff and enforce `403` via `VendorPortalIsolationMiddleware`.
 - **Approver**: Restricted to requisitions/POs currently assigned in approval chain or department scope.
+- **Stores Receiver & Legal Manager on Requisitions (`DEF-RBAC-011`)**: Explicitly denied `/api/v1/requisitions/` access (`403 Forbidden`).
+- **Multi-Tenant Organization Isolation**: `scope_vendors_queryset` and `PurchaseRequisitionViewSet` isolate external tenant organizations strictly to their own records (returning `404` on cross-tenant ID lookups to avoid existence leakage, while primary `HPE-GLOBAL` / `ORG-HPE-01` retains access to unassigned legacy records).
 - **Auditor**: Global read-only access; state-changing endpoints return `403 Forbidden`.
 
 ---
