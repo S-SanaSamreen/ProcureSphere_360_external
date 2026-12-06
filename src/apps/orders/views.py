@@ -28,25 +28,30 @@ def list_view(request):
     )
 
     if role_code == Role.VENDOR_USER:
-        raise PermissionDenied("Vendors must access purchase orders via the Vendor Portal (/vendor/purchase-orders/).")
+        raise PermissionDenied(
+            "Vendors must access purchase orders via the Vendor Portal (/vendor/purchase-orders/)."
+        )
 
     if role_code in (Role.REQUESTER, "REQUESTER"):
         messages.info(request, "Purchase Requesters manage procurement via the Requisitions desk.")
         return redirect("requisitions_list")
 
     scoped_qs = scope_purchase_orders_queryset(PurchaseOrder.objects.all(), user)
+    active_tab = request.GET.get("tab", "receive").strip().lower()
+    if active_tab != "deliveries":
+        active_tab = "receive"
+
     if role_code == Role.STORES_RECEIVER:
-        # Stores / Receiver sees only POs eligible for receiving
+        # Stores / Receiver sees POs eligible for receiving; prefetch receipts for delivery tracking
         items = (
             scoped_qs.filter(status__in=RECEIVABLE_PO_STATUSES)
             .select_related("vendor", "cost_center")
-            .prefetch_related("lines")
+            .prefetch_related("lines", "receipts")
             .order_by("-created_at")
         )
     else:
         items = (
-            scoped_qs
-            .select_related("vendor", "cost_center")
+            scoped_qs.select_related("vendor", "cost_center")
             .prefetch_related("lines")
             .order_by("-created_at")
         )
@@ -64,6 +69,7 @@ def list_view(request):
         "querystring": querystring,
         "role_code": role_code,
         "is_stores_receiver": role_code == Role.STORES_RECEIVER,
+        "active_tab": active_tab,
         "receivable_statuses": RECEIVABLE_PO_STATUSES,
         "can_generate_po": getattr(user, "is_superuser", False)
         or role_code in (Role.PROC_EXEC, Role.PROC_MGR, Role.SUPER_ADMIN),
@@ -83,6 +89,7 @@ def list_view(request):
 @login_required(login_url="/login/")
 def detail_view(request, pk):
     from django.core.exceptions import PermissionDenied
+
     user = request.user
     role_code = getattr(user, "role_code", None) or (
         user.role.code if hasattr(user, "role") and user.role else None
@@ -92,9 +99,9 @@ def detail_view(request, pk):
         raise PermissionDenied("No role assigned. Contact your administrator.")
 
     po = get_object_or_404(
-        scope_purchase_orders_queryset(PurchaseOrder.objects.all(), user).select_related(
-            "vendor", "cost_center", "requisition", "acknowledged_by"
-        ).prefetch_related(
+        scope_purchase_orders_queryset(PurchaseOrder.objects.all(), user)
+        .select_related("vendor", "cost_center", "requisition", "acknowledged_by")
+        .prefetch_related(
             "lines",
             "delivery_schedules",
             "amendments",
@@ -113,13 +120,13 @@ def detail_view(request, pk):
         return redirect("orders_list")
 
     if role_code == Role.VENDOR_USER:
-        raise PermissionDenied("Vendors must access purchase orders via the Vendor Portal (/vendor/purchase-orders/).")
+        raise PermissionDenied(
+            "Vendors must access purchase orders via the Vendor Portal (/vendor/purchase-orders/)."
+        )
 
     lines = po.lines.all()
     delivery_schedules = po.delivery_schedules.select_related("po_line").all()
-    amendments = po.amendments.select_related("requested_by").order_by(
-        "-amendment_number"
-    )
+    amendments = po.amendments.select_related("requested_by").order_by("-amendment_number")
     can_amend = role_code in (Role.PROC_EXEC, Role.PROC_MGR, Role.SUPER_ADMIN) or (
         user.is_superuser
     )
@@ -138,7 +145,7 @@ def detail_view(request, pk):
             "is_stores_receiver": role_code in (Role.STORES_RECEIVER, Role.SUPER_ADMIN)
             or user.is_superuser,
             "is_receivable": po.status in RECEIVABLE_PO_STATUSES,
-                        "base_layout": {
+            "base_layout": {
                 Role.FINANCE_AP: "layouts/finance_base.html",
                 Role.STORES_RECEIVER: "layouts/stores_base.html",
                 Role.REQUESTER: "layouts/requester_base.html",
@@ -157,7 +164,11 @@ def detail_view(request, pk):
                 "SUPER_ADMIN": "layouts/superadmin_base.html",
             }.get(
                 role_code,
-                "layouts/superadmin_base.html" if getattr(user, "is_superuser", False) else "base.html",
+                (
+                    "layouts/superadmin_base.html"
+                    if getattr(user, "is_superuser", False)
+                    else "base.html"
+                ),
             ),
         },
     )
@@ -173,9 +184,7 @@ def _require_po_execute(user):
     if user.is_superuser:
         return
     if role_code not in (Role.PROC_EXEC, Role.PROC_MGR, Role.SUPER_ADMIN):
-        raise PermissionDenied(
-            "Purchase order execution is restricted to procurement roles."
-        )
+        raise PermissionDenied("Purchase order execution is restricted to procurement roles.")
 
 
 def _is_htmx(request):
@@ -234,9 +243,7 @@ def awards_pending_po_tab_view(request):
     cost_centers = CostCenter.objects.select_related("department").order_by("code")
     scoped_org = resolve_user_scope_organization(request.user)
     if scoped_org:
-        pending = pending.filter(
-            requisition__department__organization=scoped_org
-        )
+        pending = pending.filter(requisition__department__organization=scoped_org)
         cost_centers = cost_centers.filter(department__organization=scoped_org)
 
     return render(
@@ -254,7 +261,9 @@ def po_generate_from_award_htmx_view(request, event_id):
     from apps.sourcing import services as sourcing_services
     from apps.sourcing.models import SourcingEvent
 
-    event = get_object_or_404(SourcingEvent.objects.select_related("requisition__department"), pk=event_id)
+    event = get_object_or_404(
+        SourcingEvent.objects.select_related("requisition__department"), pk=event_id
+    )
     from apps.organization.selectors import resolve_user_scope_organization
 
     scoped_org = resolve_user_scope_organization(request.user)
@@ -309,9 +318,7 @@ def po_edit_draft_view(request, pk):
     po = _scoped_po_or_404(
         request.user,
         pk,
-        PurchaseOrder.objects.select_related("vendor", "cost_center").prefetch_related(
-            "lines"
-        ),
+        PurchaseOrder.objects.select_related("vendor", "cost_center").prefetch_related("lines"),
     )
     if po.status != PurchaseOrder.STATUS_DRAFT:
         raise PermissionDenied(
@@ -360,9 +367,7 @@ def po_amend_modal_view(request, pk):
     po = _scoped_po_or_404(
         request.user,
         pk,
-        PurchaseOrder.objects.select_related("vendor", "cost_center").prefetch_related(
-            "lines"
-        ),
+        PurchaseOrder.objects.select_related("vendor", "cost_center").prefetch_related("lines"),
     )
     if po.status == PurchaseOrder.STATUS_CANCELLED:
         raise PermissionDenied("Cancelled purchase orders cannot be amended.")
@@ -438,16 +443,21 @@ def po_approve_amendment_view(request, pk, amendment_id):
         raise PermissionDenied("Only Procurement Manager or Super Admin can approve amendments.")
     from .models import POAmendment
     from .services import approve_po_amendment_service, reject_po_amendment_service
+
     po = _scoped_po_or_404(request.user, pk)
     amendment = get_object_or_404(POAmendment, pk=amendment_id, po=po)
     action = request.POST.get("action", "approve")
     comments = request.POST.get("comments", "").strip()
     try:
         if action == "reject":
-            reject_po_amendment_service(amendment=amendment, approver=request.user, reason=comments or "Rejected")
+            reject_po_amendment_service(
+                amendment=amendment, approver=request.user, reason=comments or "Rejected"
+            )
             messages.success(request, f"Amendment #{amendment.amendment_number} rejected.")
         else:
-            approve_po_amendment_service(amendment=amendment, approver=request.user, comments=comments)
+            approve_po_amendment_service(
+                amendment=amendment, approver=request.user, comments=comments
+            )
             messages.success(
                 request,
                 f"Amendment #{amendment.amendment_number} approved. PO {po.po_number} updated to V{po.version}.",
@@ -462,9 +472,7 @@ def po_amendments_partial_view(request, pk):
     """HTMX fragment: immutable amendment/version history for a PO."""
     _require_po_execute(request.user)
     po = _scoped_po_or_404(request.user, pk)
-    amendments = po.amendments.select_related("requested_by").order_by(
-        "-amendment_number"
-    )
+    amendments = po.amendments.select_related("requested_by").order_by("-amendment_number")
     return render(
         request,
         "orders/partials/htmx_amendments.html",
@@ -504,9 +512,7 @@ def po_create_view(request):
 
         vendor = get_object_or_404(Vendor, pk=vendor_id)
         cost_center = get_object_or_404(CostCenter, pk=cost_center_id)
-        requisition = (
-            PurchaseRequisition.objects.filter(pk=req_id).first() if req_id else None
-        )
+        requisition = PurchaseRequisition.objects.filter(pk=req_id).first() if req_id else None
 
         line_items = [
             {
@@ -582,9 +588,7 @@ def po_approve_action_view(request, pk):
             f"Purchase Order {po.po_number} approved. It is ready to be issued to {po.vendor.legal_name}.",
         )
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -612,9 +616,7 @@ def po_reject_action_view(request, pk):
             f"Purchase Order {po.po_number} rejected and returned to draft.",
         )
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -642,9 +644,7 @@ def po_cancel_action_view(request, pk):
             f"Purchase Order {po.po_number} cancelled. Any unfulfilled commitment was released back to the budget.",
         )
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -672,9 +672,7 @@ def po_issue_action_view(request, pk):
             f"Purchase Order {po.po_number} issued to {po.vendor.legal_name}. Vendor acknowledgement is now required.",
         )
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -702,9 +700,7 @@ def po_request_changes_action_view(request, pk):
             f"Change request recorded on Purchase Order {po.po_number}. It has been returned to draft.",
         )
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -719,13 +715,9 @@ def po_submit_approval_action_view(request, pk):
         from .services import submit_purchase_order_for_approval_service
 
         submit_purchase_order_for_approval_service(po=po, actor=user)
-        messages.success(
-            request, f"Purchase Order {po.po_number} submitted for manager review."
-        )
+        messages.success(request, f"Purchase Order {po.po_number} submitted for manager review.")
     except ValidationError as exc:
-        messages.error(
-            request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-        )
+        messages.error(request, " ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
     return redirect("order_detail", pk=po.id)
 
 
@@ -755,9 +747,9 @@ def po_amendment_approve_view(request, pk, amendment_id):
             messages.error(request, msg)
 
     if _is_htmx(request):
-        amendments = po.amendments.select_related(
-            "requested_by", "approved_by"
-        ).order_by("-amendment_number")
+        amendments = po.amendments.select_related("requested_by", "approved_by").order_by(
+            "-amendment_number"
+        )
         response = render(
             request,
             "orders/partials/htmx_amendments.html",
@@ -765,11 +757,7 @@ def po_amendment_approve_view(request, pk, amendment_id):
                 "po": po,
                 "amendments": amendments,
                 "role_code": getattr(request.user, "role_code", None)
-                or (
-                    request.user.role.code
-                    if getattr(request.user, "role", None)
-                    else None
-                ),
+                or (request.user.role.code if getattr(request.user, "role", None) else None),
             },
         )
         response["HX-Trigger"] = "po-amended"
@@ -806,9 +794,9 @@ def po_amendment_reject_view(request, pk, amendment_id):
                 messages.error(request, msg)
 
     if _is_htmx(request):
-        amendments = po.amendments.select_related(
-            "requested_by", "approved_by"
-        ).order_by("-amendment_number")
+        amendments = po.amendments.select_related("requested_by", "approved_by").order_by(
+            "-amendment_number"
+        )
         response = render(
             request,
             "orders/partials/htmx_amendments.html",
@@ -816,11 +804,7 @@ def po_amendment_reject_view(request, pk, amendment_id):
                 "po": po,
                 "amendments": amendments,
                 "role_code": getattr(request.user, "role_code", None)
-                or (
-                    request.user.role.code
-                    if getattr(request.user, "role", None)
-                    else None
-                ),
+                or (request.user.role.code if getattr(request.user, "role", None) else None),
             },
         )
         response["HX-Trigger"] = "po-amended"

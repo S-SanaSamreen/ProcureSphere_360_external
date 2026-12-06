@@ -40,12 +40,14 @@ class CanManageBudget(BasePermission):
         if request.method in SAFE_METHODS:
             return True
 
-        if getattr(request.user, "role_code", None) in [Role.AUDITOR, Role.REQUESTER]:
+        if role_code in [Role.AUDITOR, Role.REQUESTER, "AUDITOR", "REQUESTER"]:
             return False
 
-        return request.user.is_superuser or request.user.role_code in [
+        return request.user.is_superuser or role_code in [
             Role.SUPER_ADMIN,
             Role.FINANCE_AP,
+            "SUPER_ADMIN",
+            "FINANCE_AP",
         ]
 
 
@@ -80,7 +82,13 @@ class BudgetViewSet(viewsets.ModelViewSet):
     search_fields = ["cost_center__code", "cost_center__name", "fiscal_period__name"]
 
     def get_queryset(self):
-        qs = self.queryset if self.queryset is not None else Budget.objects.select_related("cost_center", "fiscal_period").order_by("-created_at")
+        qs = (
+            self.queryset
+            if self.queryset is not None
+            else Budget.objects.select_related("cost_center", "fiscal_period").order_by(
+                "-created_at"
+            )
+        )
         return scope_budgets_queryset(qs, self.request.user)
 
 

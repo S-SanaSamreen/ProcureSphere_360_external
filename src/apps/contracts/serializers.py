@@ -81,6 +81,7 @@ class ContractSerializer(serializers.ModelSerializer):
         if obj.status != Contract.STATUS_TERMINATED:
             return None
         from apps.audit.models import AuditLog
+
         log = (
             AuditLog.objects.filter(
                 target_model="Contract",
@@ -98,6 +99,7 @@ class ContractSerializer(serializers.ModelSerializer):
         if obj.status != Contract.STATUS_TERMINATED:
             return None
         from apps.audit.models import AuditLog
+
         log = (
             AuditLog.objects.filter(
                 target_model="Contract",
@@ -129,6 +131,7 @@ class ContractSerializer(serializers.ModelSerializer):
         if contract_value is not None:
             try:
                 from decimal import Decimal
+
                 if Decimal(str(contract_value)) < Decimal("0.00"):
                     raise serializers.ValidationError(
                         {"contract_value": ["Contract value cannot be negative."]}
@@ -137,13 +140,21 @@ class ContractSerializer(serializers.ModelSerializer):
                 pass
 
         if self.instance is None and title and vendor and start_date and end_date:
-            if Contract.objects.filter(
-                vendor=vendor,
-                title__iexact=str(title).strip(),
-                start_date=start_date,
-                end_date=end_date,
-            ).exists():
+            if (
+                Contract.objects.filter(
+                    vendor=vendor,
+                    title__iexact=str(title).strip(),
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                .exclude(status=Contract.STATUS_TERMINATED)
+                .exists()
+            ):
                 raise serializers.ValidationError(
-                    {"title": ["A contract with the same title, vendor, and term dates already exists."]}
+                    {
+                        "title": [
+                            "A contract with the same title, vendor, and term dates already exists."
+                        ]
+                    }
                 )
         return attrs

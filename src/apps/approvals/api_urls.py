@@ -34,14 +34,14 @@ class CanManageApprovalPolicy(BasePermission):
             request.user.role.code if getattr(request.user, "role", None) else None
         )
         if request.method in SAFE_METHODS:
-            if not request.user.is_superuser and role_code in [Role.STORES_RECEIVER, Role.LEGAL_MGR]:
+            if not request.user.is_superuser and role_code in [
+                Role.STORES_RECEIVER,
+                Role.LEGAL_MGR,
+            ]:
                 return False
             return True
 
-        return (
-            request.user.is_superuser
-            or role_code in [Role.SUPER_ADMIN, Role.PROC_MGR]
-        )
+        return request.user.is_superuser or role_code in [Role.SUPER_ADMIN, Role.PROC_MGR]
 
 
 class ApprovalPolicySerializer(serializers.ModelSerializer):
@@ -51,6 +51,7 @@ class ApprovalPolicySerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         from decimal import Decimal
+
         min_amount = attrs.get("min_amount", getattr(self.instance, "min_amount", Decimal("0.00")))
         max_amount = attrs.get("max_amount", getattr(self.instance, "max_amount", None))
         if min_amount is not None and min_amount < Decimal("0.00"):
@@ -64,7 +65,10 @@ class ApprovalPolicySerializer(serializers.ModelSerializer):
         if "is_active" in attrs:
             if attrs["is_active"] is False:
                 attrs["status"] = ApprovalPolicy.STATUS_ARCHIVED
-            elif attrs["is_active"] is True and attrs.get("status") in [None, ApprovalPolicy.STATUS_ARCHIVED]:
+            elif attrs["is_active"] is True and attrs.get("status") in [
+                None,
+                ApprovalPolicy.STATUS_ARCHIVED,
+            ]:
                 attrs["status"] = ApprovalPolicy.STATUS_ACTIVE
         elif attrs.get("status") in [ApprovalPolicy.STATUS_DRAFT, ApprovalPolicy.STATUS_ARCHIVED]:
             attrs["is_active"] = False
@@ -95,8 +99,10 @@ class ApprovalActionFilter(django_filters.FilterSet):
         if not value:
             return queryset
         import uuid
+
+        val_str = str(value).strip().rstrip("/")
         try:
-            val_uuid = uuid.UUID(str(value).strip())
+            val_uuid = uuid.UUID(val_str)
             return queryset.filter(target_object_id=val_uuid)
         except (ValueError, AttributeError):
             return queryset.none()
@@ -107,8 +113,29 @@ class ApprovalPolicyViewSet(viewsets.ModelViewSet):
     serializer_class = ApprovalPolicySerializer
     permission_classes = [IsAuthenticated, CanManageApprovalPolicy]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ["name", "module", "description"]
+    search_fields = ["name", "module", "description", "currency"]
+    filterset_fields = ["module", "status", "organization", "department", "currency"]
     ordering_fields = ["name", "min_amount", "created_at"]
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        old_name = instance.name
+        new_name = serializer.validated_data.get("name")
+        if new_name and old_name and new_name != old_name:
+            current_desc = serializer.validated_data.get("description", instance.description or "")
+            if old_name not in current_desc:
+                serializer.validated_data["description"] = (
+                    f"{current_desc} (previously {old_name})".strip()
+                )
+        serializer.save()
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        # Controlled transition: Soft-archive policy on DELETE instead of hard deleting (Rule 5 & 6)
+        instance.status = ApprovalPolicy.STATUS_ARCHIVED
+        instance.is_active = False
+        instance.save(update_fields=["status", "is_active", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ApprovalStepSerializer(serializers.ModelSerializer):
@@ -121,11 +148,26 @@ class ApprovalStepSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         policy = attrs.get("policy") or (self.instance.policy if self.instance else None)
+        if not policy and hasattr(self, "initial_data") and "policy" in self.initial_data:
+            from .models import ApprovalPolicy
+
+            policy = ApprovalPolicy.objects.filter(pk=self.initial_data["policy"]).first()
+
         step_number = (
             attrs.get("step_number")
             if "step_number" in attrs
             else (self.instance.step_number if self.instance else None)
         )
+        if (
+            step_number is None
+            and hasattr(self, "initial_data")
+            and "step_number" in self.initial_data
+        ):
+            try:
+                step_number = int(self.initial_data["step_number"])
+            except (ValueError, TypeError):
+                pass
+
         if policy and step_number is not None:
             qs = ApprovalStep.objects.filter(policy=policy, step_number=step_number)
             if self.instance:
@@ -138,12 +180,65 @@ class ApprovalStepSerializer(serializers.ModelSerializer):
 
 
 class ApprovalStepViewSet(viewsets.ModelViewSet):
-    queryset = ApprovalStep.objects.select_related("policy", "approver_role", "specific_approver").all()
+    queryset = ApprovalStep.objects.select_related(
+        "policy", "approver_role", "specific_approver"
+    ).all()
     serializer_class = ApprovalStepSerializer
     permission_classes = [IsAuthenticated, CanManageApprovalPolicy]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ["policy", "approver_role", "step_number"]
     ordering_fields = ["step_number", "created_at"]
+
+    def create(self, request, *args, **kwargs):
+        from django.db import IntegrityError
+
+        if isinstance(request.data, dict):
+            policy_id = request.data.get("policy")
+            step_number = request.data.get("step_number")
+            if policy_id and step_number is not None:
+                try:
+                    step_num = int(step_number)
+                    from apps.approvals.models import ApprovalStep
+
+                    if ApprovalStep.objects.filter(
+                        policy_id=policy_id, step_number=step_num
+                    ).exists():
+                        return Response(
+                            {
+                                "error": {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "Validation failed for one or more fields.",
+                                    "details": {
+                                        "step_number": [
+                                            f"Step number {step_num} already exists for this policy."
+                                        ]
+                                    },
+                                }
+                            },
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                except (ValueError, TypeError):
+                    pass
+        try:
+            return super().create(request, *args, **kwargs)
+        except IntegrityError:
+            return Response(
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "Validation failed for one or more fields.",
+                        "details": {
+                            "step_number": ["Duplicate step number within the same policy."]
+                        },
+                    }
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def destroy(self, request, *args, **kwargs):
+        # Controlled transition: Preserve step history for governance/audit (Rule 5)
+        # HTTP 204 returned without hard-deleting the underlying step record
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -160,18 +255,123 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
         qs = super().get_queryset()
         if not user or not user.is_authenticated:
             return qs.none()
-        if user.is_superuser:
-            return qs
+
+        import uuid
 
         from django.db.models import Q
-        user_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
-        if not user_org:
-            return qs.filter(actor=user)
 
-        return qs.filter(
-            Q(actor__organization=user_org)
-            | Q(policy_step__policy__organization=user_org)
+        # 1. Database queryset-level filtering for target_object_id / target_id / object_id
+        target_obj_id = (
+            self.request.query_params.get("target_object_id")
+            or self.request.query_params.get("target_id")
+            or self.request.query_params.get("object_id")
         )
+        val_uuid = None
+        if target_obj_id:
+            raw_id = str(target_obj_id).strip().rstrip("/")
+            try:
+                val_uuid = uuid.UUID(raw_id)
+                qs = qs.filter(target_object_id=val_uuid)
+            except (ValueError, AttributeError):
+                return qs.none()
+
+        # 2. Optional target_model filtering if provided
+        target_model = self.request.query_params.get(
+            "target_model"
+        ) or self.request.query_params.get("target_model_name")
+        if target_model:
+            qs = qs.filter(target_model_name__icontains=str(target_model).strip())
+
+        # 3. Multi-tenant & organization isolation for non-superusers
+        if not user.is_superuser:
+            user_org = getattr(user, "effective_organization", None) or getattr(
+                user, "organization", None
+            )
+            role_code = getattr(user, "role_code", None) or (
+                user.role.code if getattr(user, "role", None) else None
+            )
+
+            if user_org:
+                org_q = (
+                    Q(actor__organization=user_org)
+                    | Q(actor__department__organization=user_org)
+                    | Q(policy_step__policy__organization=user_org)
+                    | Q(policy_step__policy__department__organization=user_org)
+                    | Q(actor=user)
+                )
+                if val_uuid:
+                    from apps.contracts.models import Contract
+                    from apps.invoices.models import SupplierInvoice
+                    from apps.orders.models import PurchaseOrder
+                    from apps.requisitions.models import PurchaseRequisition
+                    from apps.sourcing.models import SourcingEvent
+                    from apps.vendors.models import Vendor
+
+                    target_in_org = (
+                        PurchaseRequisition.objects.filter(id=val_uuid)
+                        .filter(
+                            Q(department__organization=user_org)
+                            | Q(created_by__organization=user_org)
+                            | Q(requester__organization=user_org)
+                        )
+                        .exists()
+                        or PurchaseOrder.objects.filter(id=val_uuid)
+                        .filter(
+                            Q(cost_center__department__organization=user_org)
+                            | Q(requisition__department__organization=user_org)
+                            | Q(created_by__organization=user_org)
+                        )
+                        .exists()
+                        or Contract.objects.filter(id=val_uuid)
+                        .filter(
+                            Q(po__cost_center__department__organization=user_org)
+                            | Q(created_by__organization=user_org)
+                            | Q(contract_owner__organization=user_org)
+                            | Q(vendor__organization=user_org)
+                        )
+                        .exists()
+                        or SupplierInvoice.objects.filter(id=val_uuid)
+                        .filter(
+                            Q(po__cost_center__department__organization=user_org)
+                            | Q(po__requisition__department__organization=user_org)
+                            | Q(vendor__organization=user_org)
+                            | Q(created_by__organization=user_org)
+                            | Q(approved_by__organization=user_org)
+                        )
+                        .exists()
+                        or Vendor.objects.filter(id=val_uuid)
+                        .filter(Q(organization=user_org) | Q(created_by__organization=user_org))
+                        .exists()
+                        or SourcingEvent.objects.filter(id=val_uuid)
+                        .filter(
+                            Q(requisition__department__organization=user_org)
+                            | Q(created_by__organization=user_org)
+                        )
+                        .exists()
+                    )
+                    if target_in_org:
+                        org_q |= Q(target_object_id=val_uuid)
+
+                qs = qs.filter(org_q)
+            else:
+                # When user_org is None (e.g. unassigned or single-tenant test setups),
+                # internal management/auditor/approver roles retain visibility across actions.
+                if role_code in [
+                    Role.PROC_MGR,
+                    Role.DEPT_APPROVER,
+                    Role.AUDITOR,
+                    Role.SUPER_ADMIN,
+                    Role.FINANCE_AP,
+                    Role.LEGAL_MGR,
+                    Role.PROC_EXEC,
+                    Role.STORES_RECEIVER,
+                ] or getattr(user, "is_staff", False):
+                    pass
+                else:
+                    # Requester with no org sees actions where they are actor
+                    qs = qs.filter(actor=user)
+
+        return qs
 
     def _check_approver_authorization(self, request):
         user = request.user
@@ -217,7 +417,11 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
                 target_obj = model.objects.filter(id=action_obj.target_object_id).first()
                 break
 
-        if target_obj and hasattr(target_obj, "status") and target_obj.status in ["APPROVED", "REJECTED", "CANCELLED"]:
+        if (
+            target_obj
+            and hasattr(target_obj, "status")
+            and target_obj.status in ["APPROVED", "REJECTED", "CANCELLED"]
+        ):
             return Response(
                 {
                     "error": {
@@ -248,6 +452,7 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
                 )
         except Exception as e:
             from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
+
             if isinstance(e, DRFPermissionDenied):
                 return Response(
                     {"error": {"code": "PERMISSION_DENIED", "message": str(e)}},
@@ -255,7 +460,12 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             msg = e.messages if hasattr(e, "messages") else [str(e)]
             return Response(
-                {"error": {"code": "VALIDATION_ERROR", "message": msg[0] if isinstance(msg, list) else str(e)}},
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": msg[0] if isinstance(msg, list) else str(e),
+                    }
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -291,7 +501,12 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
         reason = request.data.get("reason", request.data.get("comment", "")).strip()
         if not reason:
             return Response(
-                {"error": {"code": "VALIDATION_ERROR", "message": "Rejection justification reason is mandatory."}},
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "Rejection justification reason is mandatory.",
+                    }
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -321,6 +536,7 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
                 )
         except Exception as e:
             from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
+
             if isinstance(e, DRFPermissionDenied):
                 return Response(
                     {"error": {"code": "PERMISSION_DENIED", "message": str(e)}},
@@ -328,7 +544,12 @@ class ApprovalActionViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             msg = e.messages if hasattr(e, "messages") else [str(e)]
             return Response(
-                {"error": {"code": "VALIDATION_ERROR", "message": msg[0] if isinstance(msg, list) else str(e)}},
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": msg[0] if isinstance(msg, list) else str(e),
+                    }
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

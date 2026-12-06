@@ -7,6 +7,7 @@ from django.views.generic.base import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.api_views import (
+    SessionExitBeaconView,
     SessionKeepAliveView,
     SessionLoginView,
     SessionLogoutView,
@@ -100,31 +101,83 @@ urlpatterns = [
     path("admin/orders/", orders_views.list_view, name="admin_orders_list"),
     path("admin/orders/<uuid:pk>/", orders_views.detail_view, name="admin_order_detail"),
     path("admin/purchase-orders/", orders_views.list_view, name="admin_purchase_orders_list"),
-    path("admin/purchase-orders/<uuid:pk>/", orders_views.detail_view, name="admin_purchase_order_detail"),
+    path(
+        "admin/purchase-orders/<uuid:pk>/",
+        orders_views.detail_view,
+        name="admin_purchase_order_detail",
+    ),
     path("admin/requisitions/", requisitions_views.list_view, name="admin_requisitions_list"),
-    path("admin/requisitions/<uuid:pk>/", requisitions_views.detail_view, name="admin_requisition_detail"),
+    path(
+        "admin/requisitions/<uuid:pk>/",
+        requisitions_views.detail_view,
+        name="admin_requisition_detail",
+    ),
     path("admin/invoices/", invoices_views.list_view, name="admin_invoices_list"),
-    path("admin/invoices/<uuid:invoice_id>/", invoices_views.invoice_detail_view, name="admin_invoice_detail"),
+    path(
+        "admin/invoices/<uuid:invoice_id>/",
+        invoices_views.invoice_detail_view,
+        name="admin_invoice_detail",
+    ),
     path("admin/contracts/", contracts_views.list_view, name="admin_contracts_list"),
-    path("admin/contracts/<uuid:contract_id>/", contracts_views.detail_view, name="admin_contract_detail"),
+    path(
+        "admin/contracts/<uuid:contract_id>/",
+        contracts_views.detail_view,
+        name="admin_contract_detail",
+    ),
     path("admin/vendors/", vendors_views.vendor_list_view, name="admin_vendors_list"),
-    path("admin/vendors/<uuid:vendor_id>/", vendors_views.vendor_overview_view, name="admin_vendor_detail"),
-    path("admin/receipts/<uuid:grn_id>/", receipts_views.receipt_detail_view, name="admin_receipt_detail"),
-    path("admin/receipts/<uuid:grn_id>/inspect/", receipts_views.receipt_inspect_view, name="admin_receipt_inspect"),
+    path(
+        "admin/vendors/<uuid:vendor_id>/",
+        vendors_views.vendor_overview_view,
+        name="admin_vendor_detail",
+    ),
+    path(
+        "admin/receipts/<uuid:grn_id>/",
+        receipts_views.receipt_detail_view,
+        name="admin_receipt_detail",
+    ),
+    path(
+        "admin/receipts/<uuid:grn_id>/inspect/",
+        receipts_views.receipt_inspect_view,
+        name="admin_receipt_inspect",
+    ),
     path("admin/sourcing-events/", sourcing_views.sourcing_list_view, name="admin_sourcing_list"),
-    path("admin/sourcing-events/<uuid:event_id>/", sourcing_views.sourcing_detail_view, name="admin_sourcing_detail"),
+    path(
+        "admin/sourcing-events/<uuid:event_id>/",
+        sourcing_views.sourcing_detail_view,
+        name="admin_sourcing_detail",
+    ),
     path("admin/organizations/", superadmin_views.org_list_view, name="admin_organizations"),
     path("admin/organizations/create/", superadmin_views.org_create_view, name="admin_org_create"),
-    path("admin/organizations/<uuid:org_id>/", superadmin_views.org_dashboard_view, name="admin_org_dashboard"),
-    path("admin/organizations/<uuid:org_id>/view/", superadmin_views.org_detail_view, name="admin_org_detail"),
-    path("admin/organizations/<uuid:org_id>/edit/", superadmin_views.org_edit_view, name="admin_org_edit"),
-    path("admin/organizations/<uuid:org_id>/delete/", superadmin_views.org_delete_view, name="admin_org_delete"),
+    path(
+        "admin/organizations/<uuid:org_id>/",
+        superadmin_views.org_dashboard_view,
+        name="admin_org_dashboard",
+    ),
+    path(
+        "admin/organizations/<uuid:org_id>/view/",
+        superadmin_views.org_detail_view,
+        name="admin_org_detail",
+    ),
+    path(
+        "admin/organizations/<uuid:org_id>/edit/",
+        superadmin_views.org_edit_view,
+        name="admin_org_edit",
+    ),
+    path(
+        "admin/organizations/<uuid:org_id>/delete/",
+        superadmin_views.org_delete_view,
+        name="admin_org_delete",
+    ),
     path(
         "admin/organizations/<uuid:org_id>/resend-credentials/",
         superadmin_views.org_resend_credentials_view,
         name="admin_org_resend_credentials",
     ),
-    path("admin/contact-enquiries/", superadmin_views.contact_enquiry_list_view, name="admin_contact_enquiries"),
+    path(
+        "admin/contact-enquiries/",
+        superadmin_views.contact_enquiry_list_view,
+        name="admin_contact_enquiries",
+    ),
     path(
         "admin/contact-enquiries/<uuid:enquiry_id>/status/",
         superadmin_views.contact_enquiry_status_view,
@@ -166,7 +219,10 @@ urlpatterns = [
     path("api/v1/auth/login/", SessionLoginView.as_view(), name="session_login"),
     path("api/v1/auth/token/", SessionLoginView.as_view(), name="token_obtain_pair"),
     path("api/v1/auth/token/refresh/", SessionRefreshView.as_view(), name="token_refresh"),
-    path("api/v1/auth/session-keepalive/", SessionKeepAliveView.as_view(), name="session_keepalive"),
+    path(
+        "api/v1/auth/session-keepalive/", SessionKeepAliveView.as_view(), name="session_keepalive"
+    ),
+    path("api/v1/auth/session-exit/", SessionExitBeaconView.as_view(), name="session_exit_beacon"),
     path("api/v1/auth/logout/", SessionLogoutView.as_view(), name="session_logout"),
     path("api/v1/auth/", include("apps.accounts.api_urls")),
     path("api/v1/accounts/", include("apps.accounts.api_urls")),

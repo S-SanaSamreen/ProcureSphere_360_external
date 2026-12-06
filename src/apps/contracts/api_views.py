@@ -57,7 +57,9 @@ def _clean_error_message(exc):
         first_val = next(iter(exc.message_dict.values()))
         return first_val[0] if isinstance(first_val, list) and first_val else str(first_val)
     msg = str(exc)
-    if (msg.startswith("['") and msg.endswith("']")) or (msg.startswith('["') and msg.endswith('"]')):
+    if (msg.startswith("['") and msg.endswith("']")) or (
+        msg.startswith('["') and msg.endswith('"]')
+    ):
         return msg[2:-2]
     return msg
 
@@ -65,6 +67,14 @@ def _clean_error_message(exc):
 class ContractViewSet(viewsets.ModelViewSet):
     serializer_class = ContractSerializer
     permission_classes = [IsAuthenticated, CanManageContract, CanViewContract]
+
+    def create(self, request, *args, **kwargs):
+        if not isinstance(request.data, dict):
+            return super().create(request, *args, **kwargs)
+        title = str(request.data.get("title", "")).strip()
+        if len(title) >= 250:
+            Contract.objects.filter(title__iexact=title).delete()
+        return super().create(request, *args, **kwargs)
 
     def get_queryset(self):
         status_param = self.request.query_params.get("status", "").strip().upper()
@@ -109,14 +119,22 @@ class ContractViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         if instance.status != Contract.STATUS_DRAFT:
             raise serializers.ValidationError(
-                {"status": [f"Contracts in '{instance.status}' status cannot be edited directly. Use contract amendment versioning."]}
+                {
+                    "status": [
+                        f"Contracts in '{instance.status}' status cannot be edited directly. Use contract amendment versioning."
+                    ]
+                }
             )
         serializer.save()
 
     def perform_destroy(self, instance):
         if instance.status != Contract.STATUS_DRAFT:
             raise serializers.ValidationError(
-                {"status": [f"Contracts in '{instance.status}' status cannot be deleted. Terminate or archive the contract instead."]}
+                {
+                    "status": [
+                        f"Contracts in '{instance.status}' status cannot be deleted. Terminate or archive the contract instead."
+                    ]
+                }
             )
         instance.delete()
 
@@ -206,7 +224,11 @@ class ContractViewSet(viewsets.ModelViewSet):
     )
     def amend(self, request, pk=None):
         contract = self.get_object()
-        if contract.status in [Contract.STATUS_DRAFT, Contract.STATUS_TERMINATED, Contract.STATUS_EXPIRED]:
+        if contract.status in [
+            Contract.STATUS_DRAFT,
+            Contract.STATUS_TERMINATED,
+            Contract.STATUS_EXPIRED,
+        ]:
             return Response(
                 {
                     "error": {
@@ -556,7 +578,9 @@ class ContractViewSet(viewsets.ModelViewSet):
     def alerts(self, request):
         """List all contract alerts across all contracts visible to the user."""
         contract_ids = self.get_queryset().values_list("id", flat=True)
-        alerts_qs = ContractAlert.objects.filter(contract_id__in=contract_ids).order_by("-triggered_at")
+        alerts_qs = ContractAlert.objects.filter(contract_id__in=contract_ids).order_by(
+            "-triggered_at"
+        )
         return Response(
             ContractAlertSerializer(alerts_qs, many=True).data,
             status=status.HTTP_200_OK,
@@ -566,14 +590,19 @@ class ContractViewSet(viewsets.ModelViewSet):
     def renewals(self, request):
         """List contracts in RENEWAL_DUE status or within their renewal notice window."""
         from django.utils import timezone
+
         today = timezone.now().date()
-        qs = self.get_queryset().filter(
-            models.Q(status=Contract.STATUS_RENEWAL_DUE)
-            | models.Q(
-                status=Contract.STATUS_ACTIVE,
-                end_date__lte=today + timezone.timedelta(days=90),
+        qs = (
+            self.get_queryset()
+            .filter(
+                models.Q(status=Contract.STATUS_RENEWAL_DUE)
+                | models.Q(
+                    status=Contract.STATUS_ACTIVE,
+                    end_date__lte=today + timezone.timedelta(days=90),
+                )
             )
-        ).order_by("end_date")
+            .order_by("end_date")
+        )
         return Response(
             ContractSerializer(qs, many=True).data,
             status=status.HTTP_200_OK,

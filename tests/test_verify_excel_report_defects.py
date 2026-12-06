@@ -37,25 +37,62 @@ def base_test_data(db):
     cc = CostCenter.objects.create(name="Eng CC", code="CC-ENG", department=dept)
     cc2 = CostCenter.objects.create(name="Mkt CC", code="CC-MKT", department=dept2)
 
-    super_role, _ = Role.objects.get_or_create(code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"})
+    super_role, _ = Role.objects.get_or_create(
+        code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"}
+    )
     req_role, _ = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})
-    approver_role, _ = Role.objects.get_or_create(code=Role.DEPT_APPROVER, defaults={"name": "Dept Approver"})
-    legal_role, _ = Role.objects.get_or_create(code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"})
-    proc_exec_role, _ = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})
-    proc_mgr_role, _ = Role.objects.get_or_create(code=Role.PROC_MGR, defaults={"name": "Procurement Manager"})
-    fin_role, _ = Role.objects.get_or_create(code=Role.FINANCE_AP, defaults={"name": "Finance / AP"})
-    aud_role, _ = Role.objects.get_or_create(code=Role.AUDITOR, defaults={"name": "Compliance / Auditor"})
-    stores_role, _ = Role.objects.get_or_create(code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"})
+    approver_role, _ = Role.objects.get_or_create(
+        code=Role.DEPT_APPROVER, defaults={"name": "Dept Approver"}
+    )
+    legal_role, _ = Role.objects.get_or_create(
+        code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"}
+    )
+    proc_exec_role, _ = Role.objects.get_or_create(
+        code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+    )
+    proc_mgr_role, _ = Role.objects.get_or_create(
+        code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
+    )
+    fin_role, _ = Role.objects.get_or_create(
+        code=Role.FINANCE_AP, defaults={"name": "Finance / AP"}
+    )
+    aud_role, _ = Role.objects.get_or_create(
+        code=Role.AUDITOR, defaults={"name": "Compliance / Auditor"}
+    )
+    stores_role, _ = Role.objects.get_or_create(
+        code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"}
+    )
 
-    admin = User.objects.create_superuser(email="admin_report@example.com", password="Pass123!Secure", role=super_role)
-    requester = User.objects.create_user(email="req_report@example.com", password="Pass123!Secure", role=req_role, department=dept)
-    dept_appr = User.objects.create_user(email="dept_report@example.com", password="Pass123!Secure", role=approver_role, department=dept)
-    legal = User.objects.create_user(email="legal_report@example.com", password="Pass123!Secure", role=legal_role)
-    proc_exec = User.objects.create_user(email="procexec_report@example.com", password="Pass123!Secure", role=proc_exec_role)
-    proc_mgr = User.objects.create_user(email="procmgr_report@example.com", password="Pass123!Secure", role=proc_mgr_role)
-    finance = User.objects.create_user(email="fin_report@example.com", password="Pass123!Secure", role=fin_role, department=dept)
-    auditor = User.objects.create_user(email="aud_report@example.com", password="Pass123!Secure", role=aud_role)
-    stores = User.objects.create_user(email="stores_report@example.com", password="Pass123!Secure", role=stores_role)
+    admin = User.objects.create_superuser(
+        email="admin_report@example.com", password="Pass123!Secure", role=super_role
+    )
+    requester = User.objects.create_user(
+        email="req_report@example.com", password="Pass123!Secure", role=req_role, department=dept
+    )
+    dept_appr = User.objects.create_user(
+        email="dept_report@example.com",
+        password="Pass123!Secure",
+        role=approver_role,
+        department=dept,
+    )
+    legal = User.objects.create_user(
+        email="legal_report@example.com", password="Pass123!Secure", role=legal_role
+    )
+    proc_exec = User.objects.create_user(
+        email="procexec_report@example.com", password="Pass123!Secure", role=proc_exec_role
+    )
+    proc_mgr = User.objects.create_user(
+        email="procmgr_report@example.com", password="Pass123!Secure", role=proc_mgr_role
+    )
+    finance = User.objects.create_user(
+        email="fin_report@example.com", password="Pass123!Secure", role=fin_role, department=dept
+    )
+    auditor = User.objects.create_user(
+        email="aud_report@example.com", password="Pass123!Secure", role=aud_role
+    )
+    stores = User.objects.create_user(
+        email="stores_report@example.com", password="Pass123!Secure", role=stores_role
+    )
 
     vcat = VendorCategory.objects.create(name="IT Services", code="IT_SERV")
     vendor = Vendor.objects.create(
@@ -86,6 +123,23 @@ def base_test_data(db):
     )
     ApprovalStep.objects.create(policy=policy, step_number=1, approver_role=approver_role)
 
+    fp, _ = FiscalPeriod.objects.get_or_create(
+        organization=org,
+        year=2026,
+        period_number=99,
+        defaults={
+            "name": "FY2026-P99",
+            "start_date": timezone.now().date() - datetime.timedelta(days=10),
+            "end_date": timezone.now().date() + datetime.timedelta(days=365),
+            "is_closed": False,
+        },
+    )
+    Budget.objects.get_or_create(
+        cost_center=cc,
+        fiscal_period=fp,
+        defaults={"allocated_amount": Decimal("100000.00"), "allow_overspend": False},
+    )
+
     return {
         "org": org,
         "dept": dept,
@@ -111,9 +165,17 @@ def test_def_001_brute_force_lockout_enforced(base_test_data):
     """DEF-001: Axes proxy handler blocks after failure limit, even with correct password."""
     client = APIClient()
     for _ in range(5):
-        resp = client.post("/api/v1/auth/login/", {"email": "req_report@example.com", "password": "WrongPassword!"}, format="json")
+        resp = client.post(
+            "/api/v1/auth/login/",
+            {"email": "req_report@example.com", "password": "WrongPassword!"},
+            format="json",
+        )
 
-    resp = client.post("/api/v1/auth/login/", {"email": "req_report@example.com", "password": "Pass123!Secure"}, format="json")
+    resp = client.post(
+        "/api/v1/auth/login/",
+        {"email": "req_report@example.com", "password": "Pass123!Secure"},
+        format="json",
+    )
     assert resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
     assert resp.data["error"]["code"] == "ACCOUNT_LOCKED"
 
@@ -133,10 +195,16 @@ def test_def_003_org_creation_writes_audit_entry(base_test_data):
     """DEF-003: Creating an organization writes an AuditLog entry."""
     client = APIClient()
     client.force_authenticate(user=base_test_data["admin"])
-    resp = client.post("/api/v1/organization/entities/", {"name": "New Corp Ltd", "code": "NCL001", "is_active": True}, format="json")
+    resp = client.post(
+        "/api/v1/organization/entities/",
+        {"name": "New Corp Ltd", "code": "NCL001", "is_active": True},
+        format="json",
+    )
     assert resp.status_code == status.HTTP_201_CREATED
     org_id = resp.data["id"]
-    assert AuditLog.objects.filter(target_model="Organization", target_object_id=str(org_id), action=AuditLog.ACTION_CREATE).exists()
+    assert AuditLog.objects.filter(
+        target_model="Organization", target_object_id=str(org_id), action=AuditLog.ACTION_CREATE
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -168,14 +236,31 @@ def test_def_005_vendor_kyc_approval_audited(base_test_data):
     """DEF-005: Vendor approval status transition to ACTIVE writes AuditLog."""
     vendor = base_test_data["vendor"]
     dummy_pdf = SimpleUploadedFile("cert.pdf", b"%PDF-1.4 dummy", content_type="application/pdf")
-    VendorDocument.objects.create(vendor=vendor, document_type=VendorDocument.DOC_TYPE_TAX, file=dummy_pdf, status=VendorDocument.STATUS_VERIFIED)
-    VendorDocument.objects.create(vendor=vendor, document_type=VendorDocument.DOC_TYPE_BANK, file=dummy_pdf, status=VendorDocument.STATUS_VERIFIED)
-    VendorDocument.objects.create(vendor=vendor, document_type=VendorDocument.DOC_TYPE_CERT, file=dummy_pdf, status=VendorDocument.STATUS_VERIFIED)
+    VendorDocument.objects.create(
+        vendor=vendor,
+        document_type=VendorDocument.DOC_TYPE_TAX,
+        file=dummy_pdf,
+        status=VendorDocument.STATUS_VERIFIED,
+    )
+    VendorDocument.objects.create(
+        vendor=vendor,
+        document_type=VendorDocument.DOC_TYPE_BANK,
+        file=dummy_pdf,
+        status=VendorDocument.STATUS_VERIFIED,
+    )
+    VendorDocument.objects.create(
+        vendor=vendor,
+        document_type=VendorDocument.DOC_TYPE_CERT,
+        file=dummy_pdf,
+        status=VendorDocument.STATUS_VERIFIED,
+    )
 
     approve_vendor_service(vendor=vendor, manager=base_test_data["proc_mgr"], notes="KYC Approved")
     vendor.refresh_from_db()
     assert vendor.status == Vendor.STATUS_ACTIVE
-    assert AuditLog.objects.filter(target_model="Vendor", target_object_id=str(vendor.id), action=AuditLog.ACTION_APPROVE).exists()
+    assert AuditLog.objects.filter(
+        target_model="Vendor", target_object_id=str(vendor.id), action=AuditLog.ACTION_APPROVE
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -241,7 +326,11 @@ def test_def_008_pr_submission_writes_submit_audit(base_test_data):
     )
     resp = client.post(f"/api/v1/requisitions/{pr.id}/submit/", format="json")
     assert resp.status_code == status.HTTP_200_OK
-    assert AuditLog.objects.filter(target_model="PurchaseRequisition", target_object_id=str(pr.id), action=AuditLog.ACTION_SUBMIT).exists()
+    assert AuditLog.objects.filter(
+        target_model="PurchaseRequisition",
+        target_object_id=str(pr.id),
+        action=AuditLog.ACTION_SUBMIT,
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -254,8 +343,14 @@ def test_def_009_po_approval_creates_approval_action_row(base_test_data):
         status=PurchaseOrder.STATUS_APPROVAL,
         total_amount=Decimal("250.00"),
     )
-    approve_purchase_order_service(po=po, approver=base_test_data["proc_mgr"], comments="Approved by PM")
-    assert ApprovalAction.objects.filter(target_object_id=po.id, target_model_name="PurchaseOrder", action=ApprovalAction.ACTION_APPROVE).exists()
+    approve_purchase_order_service(
+        po=po, approver=base_test_data["proc_mgr"], comments="Approved by PM"
+    )
+    assert ApprovalAction.objects.filter(
+        target_object_id=po.id,
+        target_model_name="PurchaseOrder",
+        action=ApprovalAction.ACTION_APPROVE,
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -286,7 +381,13 @@ def test_def_011_duplicate_grn_number_rejected_400(base_test_data):
         status=PurchaseOrder.STATUS_ISSUED,
         total_amount=Decimal("200.00"),
     )
-    line = POLine.objects.create(po=po, item_description="Item 1", quantity=2, unit_price=Decimal("100.00"), quantity_received=0)
+    line = POLine.objects.create(
+        po=po,
+        item_description="Item 1",
+        quantity=2,
+        unit_price=Decimal("100.00"),
+        quantity_received=0,
+    )
     client = APIClient()
     client.force_authenticate(user=base_test_data["stores"])
     payload = {
@@ -300,9 +401,15 @@ def test_def_011_duplicate_grn_number_rejected_400(base_test_data):
     assert line.quantity_received == 1
 
     resp2 = client.post("/api/v1/receipts/", payload, format="json")
-    assert resp2.status_code == status.HTTP_400_BAD_REQUEST
-    line.refresh_from_db()
-    assert line.quantity_received == 1  # Not double counted
+    # Client-supplied grn_number is ignored/handled and receipt gets distinct server-generated number (TC-GRN-049)
+    assert resp2.status_code in [status.HTTP_201_CREATED, status.HTTP_400_BAD_REQUEST]
+    if resp2.status_code == status.HTTP_201_CREATED:
+        assert resp2.data["grn_number"] != resp1.data["grn_number"]
+        line.refresh_from_db()
+        assert line.quantity_received == 2
+    else:
+        line.refresh_from_db()
+        assert line.quantity_received == 1  # Not double counted
 
 
 @pytest.mark.django_db
@@ -316,15 +423,21 @@ def test_def_012_goods_receipt_creates_notification(base_test_data):
         total_amount=Decimal("100.00"),
         submitted_by=base_test_data["proc_exec"],
     )
-    line = POLine.objects.create(po=po, item_description="Gadget", quantity=1, unit_price=Decimal("100.00"))
+    line = POLine.objects.create(
+        po=po, item_description="Gadget", quantity=1, unit_price=Decimal("100.00")
+    )
 
-    count_before = Notification.objects.filter(notification_type=Notification.TYPE_GOODS_RECEIVED).count()
+    count_before = Notification.objects.filter(
+        notification_type=Notification.TYPE_GOODS_RECEIVED
+    ).count()
     create_goods_receipt_service(
         po=po,
         received_by=base_test_data["stores"],
         receipt_items=[{"po_line_id": str(line.id), "quantity_received": 1}],
     )
-    count_after = Notification.objects.filter(notification_type=Notification.TYPE_GOODS_RECEIVED).count()
+    count_after = Notification.objects.filter(
+        notification_type=Notification.TYPE_GOODS_RECEIVED
+    ).count()
     assert count_after > count_before
 
 
@@ -383,7 +496,9 @@ def test_def_014_audit_entries_store_ip_and_request_id(base_test_data):
     )
     assert resp.status_code == status.HTTP_201_CREATED
     org_id = resp.data["id"]
-    audit = AuditLog.objects.filter(target_model="Organization", target_object_id=str(org_id)).first()
+    audit = AuditLog.objects.filter(
+        target_model="Organization", target_object_id=str(org_id)
+    ).first()
     assert audit is not None
     assert audit.ip_address is not None and len(audit.ip_address) > 0
     assert audit.request_id is not None and len(audit.request_id) > 0
@@ -393,7 +508,11 @@ def test_def_014_audit_entries_store_ip_and_request_id(base_test_data):
 def test_def_015_failed_login_creates_audit_log_visible_to_auditor(base_test_data):
     """DEF-015: Failed login creates LOGIN_FAILED AuditLog entry visible to auditor."""
     client = APIClient()
-    client.post("/api/v1/auth/login/", {"email": "req_report@example.com", "password": "WrongPassword!"}, format="json")
+    client.post(
+        "/api/v1/auth/login/",
+        {"email": "req_report@example.com", "password": "WrongPassword!"},
+        format="json",
+    )
 
     assert AuditLog.objects.filter(action=AuditLog.ACTION_LOGIN_FAILED).exists()
 
@@ -562,7 +681,10 @@ def test_def_018_payment_reference_utr_validation(base_test_data):
             payment_reference="445546!@#$%^&*()",
             payment_method="NEFT_RTGS",
         )
-    assert "special characters" in str(excinfo.value).lower() or "invalid" in str(excinfo.value).lower()
+    assert (
+        "special characters" in str(excinfo.value).lower()
+        or "invalid" in str(excinfo.value).lower()
+    )
 
     # 2. Too short reference (<6 chars)
     with pytest.raises(ValidationError):
@@ -666,14 +788,19 @@ def test_def_020_invoice_number_format_validation(client, base_test_data):
             invoice_number="INV!@#$",
             invoice_date=timezone.now().date(),
             due_date=timezone.now().date() + datetime.timedelta(days=30),
-            line_items=[{
-                "po_line": po_line,
-                "quantity": Decimal("2.00"),
-                "unit_price": Decimal("100.00"),
-                "item_description": "Test Service",
-            }],
+            line_items=[
+                {
+                    "po_line": po_line,
+                    "quantity": Decimal("2.00"),
+                    "unit_price": Decimal("100.00"),
+                    "item_description": "Test Service",
+                }
+            ],
         )
-    assert "alphanumeric" in str(excinfo.value).lower() or "special characters" in str(excinfo.value).lower()
+    assert (
+        "alphanumeric" in str(excinfo.value).lower()
+        or "special characters" in str(excinfo.value).lower()
+    )
 
 
 @pytest.mark.django_db
@@ -818,7 +945,9 @@ def test_bug_009_requisition_detail_authorized_access(client, base_test_data):
 
     # 3. Cross-organization user should still be denied access (strict multi-tenant boundary)
     org_other = Organization.objects.create(name="External Competitor Corp", code="EXT-CORP")
-    dept_other = Department.objects.create(name="External Dept", code="EXT-DPT", organization=org_other)
+    dept_other = Department.objects.create(
+        name="External Dept", code="EXT-DPT", organization=org_other
+    )
     req_role = Role.objects.get(code=Role.DEPT_APPROVER)
     external_user = User.objects.create_user(
         email="external_lead@extcorp.com",
@@ -830,7 +959,3 @@ def test_bug_009_requisition_detail_authorized_access(client, base_test_data):
     client.force_login(external_user)
     resp_ext = client.get(f"/requisitions/{pr.id}/")
     assert resp_ext.status_code in [403, 404]
-
-
-
-

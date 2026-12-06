@@ -57,8 +57,12 @@ def list_view(request):
     role_code = getattr(user, "role_code", None) or (
         user.role.code if hasattr(user, "role") and user.role else Role.SUPER_ADMIN
     )
-    if not user.is_superuser and (getattr(user, "is_vendor", False) or role_code in [Role.VENDOR_USER, Role.STORES_RECEIVER, Role.LEGAL_MGR]):
+    if not user.is_superuser and (
+        getattr(user, "is_vendor", False)
+        or role_code in [Role.VENDOR_USER, Role.STORES_RECEIVER, Role.LEGAL_MGR]
+    ):
         from django.core.exceptions import PermissionDenied
+
         raise PermissionDenied("Access to Purchase Requisitions is restricted for your role.")
     search_q = request.GET.get("q", "").strip()
     status_filter = request.GET.get("status", "").strip()
@@ -80,16 +84,12 @@ def list_view(request):
         user_department = getattr(user, "department", None)
         if not user_department:
             managed_cc = (
-                CostCenter.objects.filter(manager=user)
-                .select_related("department")
-                .first()
+                CostCenter.objects.filter(manager=user).select_related("department").first()
             )
             if managed_cc and managed_cc.department:
                 user_department = managed_cc.department
             elif getattr(user, "organization", None):
-                user_department = Department.objects.filter(
-                    organization=user.organization
-                ).first()
+                user_department = Department.objects.filter(organization=user.organization).first()
 
         user_org = getattr(user, "organization", None) or (
             user_department.organization if user_department else None
@@ -126,7 +126,9 @@ def list_view(request):
         else:
             items = PurchaseRequisition.objects.none().order_by("-created_at")
     elif role_code == Role.FINANCE_AP:
-        user_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
+        user_org = getattr(user, "effective_organization", None) or getattr(
+            user, "organization", None
+        )
         if user_org:
             items = (
                 PurchaseRequisition.objects.filter(
@@ -180,7 +182,9 @@ def list_view(request):
         else:
             items = items.filter(status=status_filter)
 
-    items = items.select_related("requester", "department").prefetch_related("purchase_orders", "sourcing_events")
+    items = items.select_related("requester", "department").prefetch_related(
+        "purchase_orders", "sourcing_events"
+    )
 
     # Pagination (10 items per page)
     paginator = Paginator(items, 10)
@@ -234,7 +238,9 @@ def create_view(request):
         cost_center_id = request.POST.get("cost_center")
         requested_delivery_date = request.POST.get("requested_delivery_date")
         attachments = request.FILES.getlist("attachments")
-        action_type = request.POST.get("action_type") or request.POST.get("submit_action", "save_draft")
+        action_type = request.POST.get("action_type") or request.POST.get(
+            "submit_action", "save_draft"
+        )
 
         if not (
             title and justification and department_id and cost_center_id and requested_delivery_date
@@ -270,17 +276,25 @@ def create_view(request):
             department = Department.objects.get(id=department_id)
             cost_center = CostCenter.objects.get(id=cost_center_id)
 
-            if getattr(user, "cost_center", None) and str(user.cost_center.id) != str(cost_center.id):
+            if getattr(user, "cost_center", None) and str(user.cost_center.id) != str(
+                cost_center.id
+            ):
                 messages.error(
                     request,
                     f"Authorization Error: You are only authorized to create requisitions for Cost Center '{user.cost_center.code}' ({user.cost_center.name}).",
                 )
                 return redirect("requisition_create")
 
-            item_descriptions = request.POST.getlist("item_description[]") or request.POST.getlist("item_description")
+            item_descriptions = request.POST.getlist("item_description[]") or request.POST.getlist(
+                "item_description"
+            )
             quantities = request.POST.getlist("quantity[]") or request.POST.getlist("quantity")
-            unit_prices = request.POST.getlist("estimated_unit_price[]") or request.POST.getlist("estimated_unit_price")
-            uoms = request.POST.getlist("unit_of_measure[]") or request.POST.getlist("unit_of_measure")
+            unit_prices = request.POST.getlist("estimated_unit_price[]") or request.POST.getlist(
+                "estimated_unit_price"
+            )
+            uoms = request.POST.getlist("unit_of_measure[]") or request.POST.getlist(
+                "unit_of_measure"
+            )
 
             line_items = []
             for i in range(len(item_descriptions)):
@@ -313,9 +327,7 @@ def create_view(request):
                         )
                         return redirect("requisition_create")
                 except Exception:
-                    messages.error(
-                        request, f"Invalid estimated unit price for line item '{desc}'."
-                    )
+                    messages.error(request, f"Invalid estimated unit price for line item '{desc}'.")
                     return redirect("requisition_create")
 
                 line_items.append(
@@ -538,9 +550,7 @@ def edit_view(request, pk):
                         )
                         return redirect("requisition_edit", pk=pr.pk)
                 except Exception:
-                    messages.error(
-                        request, f"Invalid estimated unit price for line item '{desc}'."
-                    )
+                    messages.error(request, f"Invalid estimated unit price for line item '{desc}'.")
                     return redirect("requisition_edit", pk=pr.pk)
 
                 uom = uoms[i] if i < len(uoms) else "EA"
@@ -652,7 +662,9 @@ def detail_view(request, pk):
 
         raise Http404("Purchase requisition not found.")
 
-    pr_dept_id = pr.department_id or getattr(getattr(pr, "cost_center", None), "department_id", None)
+    pr_dept_id = pr.department_id or getattr(
+        getattr(pr, "cost_center", None), "department_id", None
+    )
     user_dept_id = getattr(user, "department_id", None)
     user_cc_id = getattr(user, "cost_center_id", None)
     pr_cc_id = pr.cost_center_id
@@ -661,12 +673,10 @@ def detail_view(request, pk):
     # 2. Role-based scoping and object-level permissions
     if role_code == Role.REQUESTER and not user.is_superuser:
         is_own_pr = bool(pr.requester_id == user.id)
-        is_same_dept = bool(user_dept_id and pr_dept_id and user_dept_id == pr_dept_id)
-        is_same_cc = bool(user_cc_id and pr_cc_id and user_cc_id == pr_cc_id)
-        if not (is_own_pr or is_same_dept or is_same_cc or is_cc_manager):
-            from django.core.exceptions import PermissionDenied
+        if not is_own_pr:
+            from django.http import Http404
 
-            raise PermissionDenied("You do not have permission to view requisitions from another department.")
+            raise Http404("Purchase requisition not found.")
 
     elif role_code == Role.DEPT_APPROVER and not user.is_superuser:
         is_own_pr = bool(pr.requester_id == user.id)
@@ -693,13 +703,17 @@ def detail_view(request, pk):
         if not (is_own_pr or is_same_dept or is_same_cc or is_cc_manager or is_org_approver):
             from django.core.exceptions import PermissionDenied
 
-            raise PermissionDenied("You do not have permission to view this department's requisition.")
+            raise PermissionDenied(
+                "You do not have permission to view this department's requisition."
+            )
 
     # 3. Multi-tenant boundary validation (strict cross-organization check)
     pr_org_ids = set()
     for candidate_org in [
         getattr(getattr(pr, "department", None), "organization", None),
-        getattr(getattr(getattr(pr, "cost_center", None), "department", None), "organization", None),
+        getattr(
+            getattr(getattr(pr, "cost_center", None), "department", None), "organization", None
+        ),
         getattr(pr.requester, "effective_organization", None),
         getattr(pr.requester, "organization", None),
         getattr(getattr(pr.requester, "department", None), "organization", None),
@@ -711,7 +725,9 @@ def detail_view(request, pk):
         getattr(user, "effective_organization", None)
         or getattr(user, "organization", None)
         or getattr(getattr(user, "department", None), "organization", None)
-        or getattr(getattr(getattr(user, "cost_center", None), "department", None), "organization", None)
+        or getattr(
+            getattr(getattr(user, "cost_center", None), "department", None), "organization", None
+        )
     )
 
     if (
@@ -722,11 +738,15 @@ def detail_view(request, pk):
     ):
         from django.core.exceptions import PermissionDenied
 
-        raise PermissionDenied("You do not have permission to view requisitions from another organization.")
+        raise PermissionDenied(
+            "You do not have permission to view requisitions from another organization."
+        )
 
     pr_org = (
         getattr(getattr(pr, "department", None), "organization", None)
-        or getattr(getattr(getattr(pr, "cost_center", None), "department", None), "organization", None)
+        or getattr(
+            getattr(getattr(pr, "cost_center", None), "department", None), "organization", None
+        )
         or getattr(pr.requester, "effective_organization", None)
         or getattr(pr.requester, "organization", None)
     )
@@ -759,6 +779,7 @@ def detail_view(request, pk):
             .first()
         )
     available_budget = active_budget.available_amount if active_budget else None
+    allow_overspend = bool(active_budget.allow_overspend) if active_budget else False
     is_pending_review = pr.status in [
         PurchaseRequisition.STATUS_DRAFT,
         PurchaseRequisition.STATUS_SUBMITTED,
@@ -769,8 +790,17 @@ def detail_view(request, pk):
         is_pending_review
         and (
             pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
-            or (available_budget is not None and (available_budget <= 0 or pr.total_amount > available_budget))
+            or (
+                available_budget is not None
+                and (available_budget <= 0 or pr.total_amount > available_budget)
+            )
         )
+    )
+    budget_overspend_blocked = bool(
+        pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
+        and not allow_overspend
+        and available_budget is not None
+        and pr.total_amount > available_budget
     )
 
     from apps.approvals.models import ApprovalPolicy
@@ -790,11 +820,20 @@ def detail_view(request, pk):
     ).order_by("created_at")
     current_step_index = existing_approvals.count()
     user_has_approved = existing_approvals.filter(actor=user).exists()
+    user_has_rejected = ApprovalAction.objects.filter(
+        target_object_id=str(pr.id),
+        target_model_name="PurchaseRequisition",
+        actor=user,
+        action=ApprovalAction.ACTION_REJECT,
+    ).exists()
+    user_has_acted = user_has_approved or user_has_rejected
 
     can_approve = False
     current_step_info = None
 
-    if is_budget_exceeded and role_code == Role.DEPT_APPROVER:
+    if user_has_acted and not user.is_superuser:
+        can_approve = False
+    elif is_budget_exceeded and role_code == Role.DEPT_APPROVER:
         can_approve = False
     elif pr.status in [
         PurchaseRequisition.STATUS_SUBMITTED,
@@ -814,7 +853,9 @@ def detail_view(request, pk):
                     can_approve = True
             else:
                 approver_role_code = getattr(user.role, "code", None)
-                if (getattr(user, "role_id", None) == req_role.id) or (approver_role_code == req_role.code):
+                if (getattr(user, "role_id", None) == req_role.id) or (
+                    approver_role_code == req_role.code
+                ):
                     pr_dept = pr.department or (
                         pr.cost_center.department if pr.cost_center else None
                     )
@@ -836,16 +877,62 @@ def detail_view(request, pk):
                             can_approve = True
                     else:
                         can_approve = True
+                elif (
+                    role_code == Role.DEPT_APPROVER
+                    and getattr(req_role, "code", None) in [Role.PROC_MGR, "PROC_MGR"]
+                    and current_step_index == 0
+                ):
+                    pr_dept = pr.department or (
+                        pr.cost_center.department if pr.cost_center else None
+                    )
+                    if pr_dept and user.department:
+                        has_own_approver = (
+                            User.objects.filter(
+                                role__code=Role.DEPT_APPROVER,
+                                department=pr_dept,
+                                is_active=True,
+                            )
+                            .exclude(id=user.id)
+                            .exists()
+                        )
+                        if (
+                            user.department == pr_dept
+                            or (pr.cost_center and user == pr.cost_center.manager)
+                            or not has_own_approver
+                        ):
+                            can_approve = True
+                    else:
+                        can_approve = True
         elif not chain and role_code in [Role.DEPT_APPROVER, Role.SUPER_ADMIN]:
             can_approve = not user_has_approved
     elif pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW:
         if role_code in [Role.FINANCE_AP, Role.SUPER_ADMIN] or user.is_superuser:
-            can_approve = True
+            can_approve = not budget_overspend_blocked
+        elif role_code in [Role.PROC_MGR, "PROC_MGR"]:
+            can_approve = False
 
     can_reject = False
-    if role_code in [Role.PROC_MGR, "PROC_MGR"] and not user.is_superuser:
+    if user_has_acted and not user.is_superuser:
+        can_reject = False
+    elif role_code in [Role.PROC_MGR, "PROC_MGR"] and not user.is_superuser:
         can_approve = False
-        can_reject = bool(is_budget_exceeded or pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW)
+        can_reject = bool(
+            is_budget_exceeded or pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
+        )
+    elif pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW and (
+        role_code in [Role.FINANCE_AP, Role.SUPER_ADMIN] or user.is_superuser
+    ):
+        can_reject = True
+    elif (
+        is_budget_exceeded
+        and role_code in [Role.DEPT_APPROVER, Role.SUPER_ADMIN]
+        and pr.status
+        in [
+            PurchaseRequisition.STATUS_SUBMITTED,
+            PurchaseRequisition.STATUS_MANAGER_REVIEW,
+        ]
+    ):
+        can_reject = True
     else:
         can_reject = can_approve
 
@@ -863,10 +950,14 @@ def detail_view(request, pk):
             "approval_history": approval_history,
             "available_budget": available_budget,
             "is_budget_exceeded": is_budget_exceeded,
+            "budget_overspend_blocked": budget_overspend_blocked,
+            "allow_overspend": allow_overspend,
             "base_layout": base_layout,
             "can_approve": can_approve,
             "can_reject": can_reject,
             "user_has_approved": user_has_approved,
+            "user_has_rejected": user_has_rejected,
+            "user_has_acted": user_has_acted,
             "current_step_info": current_step_info,
             "latest_po": latest_po,
             "latest_sourcing": latest_sourcing,
@@ -928,18 +1019,26 @@ def approve_view(request, pk):
         pr_org_ids = set()
         for candidate_org in [
             getattr(getattr(pr, "department", None), "organization", None),
-            getattr(getattr(getattr(pr, "cost_center", None), "department", None), "organization", None),
+            getattr(
+                getattr(getattr(pr, "cost_center", None), "department", None), "organization", None
+            ),
             getattr(pr.requester, "effective_organization", None),
             getattr(pr.requester, "organization", None),
         ]:
             if candidate_org and candidate_org.id:
                 pr_org_ids.add(candidate_org.id)
 
-        user_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
+        user_org = getattr(user, "effective_organization", None) or getattr(
+            user, "organization", None
+        )
         is_authorized_actor = (
             (user.department_id and pr.department_id and user.department_id == pr.department_id)
             or (pr.cost_center and getattr(pr.cost_center, "manager_id", None) == user.id)
-            or (user.cost_center_id and pr.cost_center_id and user.cost_center_id == pr.cost_center_id)
+            or (
+                user.cost_center_id
+                and pr.cost_center_id
+                and user.cost_center_id == pr.cost_center_id
+            )
         )
         if (
             user_org
@@ -948,7 +1047,10 @@ def approve_view(request, pk):
             and not is_authorized_actor
             and not (user.is_superuser and not user.organization_id)
         ):
-            messages.error(request, "Permission Denied: You cannot approve requisitions from another organization.")
+            messages.error(
+                request,
+                "Permission Denied: You cannot approve requisitions from another organization.",
+            )
             return redirect("requisition_detail", pk=pr.pk)
 
         if role_code in [Role.PROC_MGR, "PROC_MGR"] and not user.is_superuser:
@@ -984,8 +1086,16 @@ def approve_view(request, pk):
                 target_object=pr, actor=request.user, action="APPROVED", comments=comments
             )
             messages.success(request, f"Requisition {pr.pr_number} approved successfully!")
+        except ValidationError as ve:
+            err_msg = (
+                ve.messages[0]
+                if hasattr(ve, "messages") and ve.messages
+                else (ve.message if hasattr(ve, "message") else str(ve).strip("[]'\""))
+            )
+            messages.error(request, f"Approval blocked: {err_msg}")
         except Exception as e:
-            messages.error(request, f"Approval error: {str(e)}")
+            err_msg = str(e).strip("[]'\"")
+            messages.error(request, f"Approval error: {err_msg}")
     referer = request.META.get("HTTP_REFERER")
     if referer:
         return redirect(referer)
@@ -1009,18 +1119,26 @@ def reject_view(request, pk):
         pr_org_ids = set()
         for candidate_org in [
             getattr(getattr(pr, "department", None), "organization", None),
-            getattr(getattr(getattr(pr, "cost_center", None), "department", None), "organization", None),
+            getattr(
+                getattr(getattr(pr, "cost_center", None), "department", None), "organization", None
+            ),
             getattr(pr.requester, "effective_organization", None),
             getattr(pr.requester, "organization", None),
         ]:
             if candidate_org and candidate_org.id:
                 pr_org_ids.add(candidate_org.id)
 
-        user_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
+        user_org = getattr(user, "effective_organization", None) or getattr(
+            user, "organization", None
+        )
         is_authorized_actor = (
             (user.department_id and pr.department_id and user.department_id == pr.department_id)
             or (pr.cost_center and getattr(pr.cost_center, "manager_id", None) == user.id)
-            or (user.cost_center_id and pr.cost_center_id and user.cost_center_id == pr.cost_center_id)
+            or (
+                user.cost_center_id
+                and pr.cost_center_id
+                and user.cost_center_id == pr.cost_center_id
+            )
         )
         if (
             user_org
@@ -1029,14 +1147,20 @@ def reject_view(request, pk):
             and not is_authorized_actor
             and not (user.is_superuser and not user.organization_id)
         ):
-            messages.error(request, "Permission Denied: You cannot reject requisitions from another organization.")
+            messages.error(
+                request,
+                "Permission Denied: You cannot reject requisitions from another organization.",
+            )
             return redirect("requisition_detail", pk=pr.pk)
 
         if role_code in [Role.PROC_MGR, "PROC_MGR"] and not user.is_superuser:
             available_budget = pr.cost_center.available_budget if pr.cost_center else None
             is_budget_exceeded = bool(
                 pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
-                or (available_budget is not None and (available_budget <= Decimal("0.00") or pr.total_amount > available_budget))
+                or (
+                    available_budget is not None
+                    and (available_budget <= Decimal("0.00") or pr.total_amount > available_budget)
+                )
             )
             if not is_budget_exceeded and pr.status != PurchaseRequisition.STATUS_BUDGET_REVIEW:
                 messages.error(
@@ -1049,7 +1173,8 @@ def reject_view(request, pk):
             user.is_superuser or role_code in [Role.FINANCE_AP, Role.PROC_MGR, Role.SUPER_ADMIN]
         ):
             messages.error(
-                request, "Permission Denied: You do not have permission to reject a budget overrun exception."
+                request,
+                "Permission Denied: You do not have permission to reject a budget overrun exception.",
             )
             return redirect("requisition_detail", pk=pr.pk)
         elif pr.status in [
@@ -1123,6 +1248,7 @@ def cancel_view(request, pk):
 
                 # Release active budget reservations and restore available budget
                 from apps.budgets.services import release_budget_reservation_service
+
                 release_budget_reservation_service(
                     requisition=pr, user=request.user, reason="PR Cancelled by Requester"
                 )
@@ -1253,11 +1379,21 @@ def attachment_download_view(request, pk, attachment_id):
         },
     )
 
-    content_type, _ = mimetypes.guess_type(attachment.title or file_path)
+    content_type, _ = mimetypes.guess_type(file_path)
+    if not content_type and attachment.file and attachment.file.name:
+        content_type, _ = mimetypes.guess_type(attachment.file.name)
+    if not content_type and attachment.title:
+        content_type, _ = mimetypes.guess_type(attachment.title)
     if not content_type:
-        content_type = "application/octet-stream"
+        content_type = (
+            "application/pdf" if file_path.lower().endswith(".pdf") else "application/octet-stream"
+        )
 
     filename = attachment.title or os.path.basename(file_path)
+    ext = getattr(attachment, "file_extension", "")
+    if ext and not filename.lower().endswith(f".{ext.lower()}"):
+        filename = f"{filename}.{ext}"
+
     response = FileResponse(
         open(file_path, "rb"),
         as_attachment=as_attachment,

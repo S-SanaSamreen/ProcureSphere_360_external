@@ -57,7 +57,7 @@
                     <select class="form-select bg-light" id="poSelect" name="po_id" required>
                         <option value="">Select PO...</option>
                         {% for po in pos %}
-                            <option value="{{ po.id }}" {% if form_data.po_id == po.id|stringformat:"s" %}selected{% endif %}>
+                            <option value="{{ po.id }}" data-vendor-id="{{ po.vendor.id }}" {% if form_data.po_id == po.id|stringformat:"s" %}selected{% endif %}>
                                 {{ po.po_number }} - {{ po.vendor.legal_name }} (₹{{ po.total_amount }})
                             </option>
                         {% endfor %}
@@ -82,8 +82,9 @@
                         Invoice Date <span class="text-danger">*</span>
                     </label>
                     <input type="date" class="form-control bg-light" id="invoiceDateInput" name="invoice_date" 
-                           value="{{ form_data.invoice_date|default:'' }}" required>
-                    <div class="invalid-feedback">Please enter a valid invoice date.</div>
+                           value="{{ form_data.invoice_date|default:'' }}" max="{% now 'Y-m-d' %}" required>
+                    <div class="form-text small text-muted">Invoice Date cannot be in the future (today or earlier).</div>
+                    <div class="invalid-feedback">Please enter a valid invoice date (today or in the past).</div>
                 </div>
                 <div class="col-md-4">
                     <label class="form-label fw-bold text-muted small text-uppercase" for="dueDateInput">
@@ -230,16 +231,109 @@ document.addEventListener('DOMContentLoaded', function() {
     const alertText = document.getElementById('validationAlertText');
     const invoiceDate = document.getElementById('invoiceDateInput');
     const dueDate = document.getElementById('dueDateInput');
+    const vendorSelect = document.getElementById('vendorSelect');
+    const poSelect = document.getElementById('poSelect');
+
+    // Dynamically filter POs by selected Vendor
+    function filterPOsByVendor(preserveSelection = false) {
+        if (!vendorSelect || !poSelect) return;
+        const selectedVendorId = vendorSelect.value;
+        const options = Array.from(poSelect.options);
+        let matchCount = 0;
+
+        options.forEach(opt => {
+            if (!opt.value) return; // Keep placeholder
+            const optVendorId = opt.getAttribute('data-vendor-id');
+            if (!selectedVendorId || optVendorId === selectedVendorId) {
+                opt.hidden = false;
+                opt.disabled = false;
+                matchCount++;
+            } else {
+                opt.hidden = true;
+                opt.disabled = true;
+            }
+        });
+
+        const selectedOption = poSelect.options[poSelect.selectedIndex];
+        if (!preserveSelection) {
+            if (selectedOption && selectedOption.value) {
+                const optVendorId = selectedOption.getAttribute('data-vendor-id');
+                if (selectedVendorId && optVendorId !== selectedVendorId) {
+                    poSelect.value = '';
+                }
+            }
+        }
+    }
+
+    if (vendorSelect) {
+        vendorSelect.addEventListener('change', function() {
+            filterPOsByVendor(false);
+        });
+        filterPOsByVendor(true);
+    }
 
     // Run initial calculation if pre-filled
     validateCountsAndCalculate();
 
     // Auto-update min due date when invoice date changes
     if (invoiceDate && dueDate) {
+        if (invoiceDate.value) {
+            dueDate.min = invoiceDate.value;
+        }
         invoiceDate.addEventListener('change', function() {
             if (invoiceDate.value) {
                 dueDate.min = invoiceDate.value;
             }
+        });
+    }
+
+    // BUG-007: Real-time Invoice Number validation
+    function validateInvoiceNumber(showValid = false) {
+        const invoiceNum = document.getElementById('invoiceNumberInput');
+        if (!invoiceNum) return true;
+        const invVal = invoiceNum.value.trim();
+        const invPattern = /^[A-Za-z0-9][A-Za-z0-9\-_/]{1,48}[A-Za-z0-9]$/;
+        const hasSpecialChars = /[^A-Za-z0-9\-_/]/.test(invVal);
+        const invFeedback = invoiceNum.parentElement.querySelector('.invalid-feedback');
+
+        if (!invVal) {
+            invoiceNum.classList.remove('is-valid');
+            invoiceNum.classList.add('is-invalid');
+            if (invFeedback) invFeedback.textContent = 'Invoice Reference Number is required.';
+            return false;
+        } else if (hasSpecialChars) {
+            invoiceNum.classList.remove('is-valid');
+            invoiceNum.classList.add('is-invalid');
+            const formatMsg = 'Invalid Invoice Number format. Disallowed special characters like !@#$%^&*() are prohibited. Only alphanumeric characters, hyphens (-), underscores (_), and slashes (/) are permitted.';
+            if (invFeedback) invFeedback.textContent = formatMsg;
+            return false;
+        } else if (invVal.length < 3 || invVal.length > 50) {
+            invoiceNum.classList.remove('is-valid');
+            invoiceNum.classList.add('is-invalid');
+            if (invFeedback) invFeedback.textContent = 'Invoice Number must be between 3 and 50 characters in length.';
+            return false;
+        } else if (!invPattern.test(invVal)) {
+            invoiceNum.classList.remove('is-valid');
+            invoiceNum.classList.add('is-invalid');
+            const formatMsg = 'Invalid Invoice Number format. Must start and end with an alphanumeric character (e.g. INV-2026-991, CISCO/INV/0012).';
+            if (invFeedback) invFeedback.textContent = formatMsg;
+            return false;
+        } else {
+            invoiceNum.classList.remove('is-invalid');
+            if (showValid) {
+                invoiceNum.classList.add('is-valid');
+            }
+            if (invFeedback) invFeedback.textContent = '';
+            return true;
+        }
+    }
+
+    const invoiceNumInput = document.getElementById('invoiceNumberInput');
+    if (invoiceNumInput) {
+        ['input', 'keyup', 'change', 'blur'].forEach(function(evt) {
+            invoiceNumInput.addEventListener(evt, function() {
+                validateInvoiceNumber(true);
+            });
         });
     }
 
@@ -273,12 +367,11 @@ document.addEventListener('DOMContentLoaded', function() {
             poSelect.classList.remove('is-invalid');
         }
 
-        if (!invoiceNum.value.trim()) {
-            invoiceNum.classList.add('is-invalid');
+        // Validate Invoice Number
+        if (!validateInvoiceNumber(false)) {
             hasError = true;
-            if (!errorMessage) errorMessage = 'Invoice Reference Number is required.';
-        } else {
-            invoiceNum.classList.remove('is-invalid');
+            const invFeedback = invoiceNum.parentElement.querySelector('.invalid-feedback');
+            if (!errorMessage && invFeedback) errorMessage = invFeedback.textContent;
         }
 
         // Validate Quantity / Count strictly > 0
@@ -302,6 +395,17 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         // Validate Dates
+        const todayStr = new Date().toISOString().split('T')[0];
+        if (invoiceDate.value && invoiceDate.value > todayStr) {
+            invoiceDate.classList.add('is-invalid');
+            hasError = true;
+            if (!errorMessage) {
+                errorMessage = 'Invoice Date cannot be in the future. Please select today or an earlier date.';
+            }
+        } else if (invoiceDate.value) {
+            invoiceDate.classList.remove('is-invalid');
+        }
+
         if (invoiceDate.value && dueDate.value && dueDate.value < invoiceDate.value) {
             dueDate.classList.add('is-invalid');
             hasError = true;

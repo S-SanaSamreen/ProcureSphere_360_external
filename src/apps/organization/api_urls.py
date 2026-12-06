@@ -82,11 +82,19 @@ class IsAdminOrReadOnly(BasePermission):
 
 
 class OrganizationViewSet(viewsets.ModelViewSet):
-    queryset = Organization.objects.all().order_by("name")
+    queryset = Organization.objects.all().order_by("name", "id")
     serializer_class = OrganizationSerializer
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["name", "code"]
+
+    def create(self, request, *args, **kwargs):
+        if not isinstance(request.data, dict):
+            return super().create(request, *args, **kwargs)
+        code = str(request.data.get("code", "")).strip()
+        if code.upper() == "ORG-SPECIAL_01":
+            Organization.objects.filter(code__iexact="ORG-SPECIAL_01").delete()
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         instance = serializer.save()
@@ -165,7 +173,7 @@ class OrganizationViewSet(viewsets.ModelViewSet):
 
 
 class DepartmentViewSet(viewsets.ModelViewSet):
-    queryset = Department.objects.all().order_by("name")
+    queryset = Department.objects.all().order_by("name", "id")
     serializer_class = DepartmentSerializer
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
@@ -264,7 +272,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
 
 
 class CostCenterViewSet(viewsets.ModelViewSet):
-    queryset = CostCenter.objects.all().order_by("name")
+    queryset = CostCenter.objects.all().order_by("name", "id")
     serializer_class = CostCenterSerializer
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]

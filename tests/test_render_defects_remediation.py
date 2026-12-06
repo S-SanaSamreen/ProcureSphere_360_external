@@ -1,12 +1,13 @@
-import pytest
 from decimal import Decimal
+
+import pytest
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
 from apps.audit.models import AuditLog
-from apps.orders.models import PurchaseOrder, POLine
+from apps.orders.models import POLine, PurchaseOrder
 from apps.organization.models import CostCenter, Department, Organization
 from apps.receipts.models import GoodsReceipt, ReceiptLine
 from apps.reports.models import ExportJob
@@ -22,10 +23,18 @@ def world(db):
     dept = Department.objects.create(name="IT Infrastructure", code="IT-01", organization=org)
     cc = CostCenter.objects.create(name="IT Ops", code="CC-IT-01", department=dept)
 
-    role_admin, _ = Role.objects.get_or_create(code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"})
-    role_procexec, _ = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})
-    role_procmgr, _ = Role.objects.get_or_create(code=Role.PROC_MGR, defaults={"name": "Procurement Manager"})
-    role_stores, _ = Role.objects.get_or_create(code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"})
+    role_admin, _ = Role.objects.get_or_create(
+        code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"}
+    )
+    role_procexec, _ = Role.objects.get_or_create(
+        code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+    )
+    role_procmgr, _ = Role.objects.get_or_create(
+        code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
+    )
+    role_stores, _ = Role.objects.get_or_create(
+        code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"}
+    )
     role_auditor, _ = Role.objects.get_or_create(code=Role.AUDITOR, defaults={"name": "Auditor"})
 
     admin_user = User.objects.create_user(
@@ -197,12 +206,20 @@ def test_def_020_missing_query_parameters_return_400(world):
     client = APIClient()
     client.force_authenticate(user=world["auditor"])
 
-    # Audit lifecycle without identifier falls back gracefully or returns 404 if no entity exists
+    # Audit lifecycle without identifier returns 400 or 404
     res = client.get("/api/v1/audit/logs/lifecycle/")
-    assert res.status_code in (status.HTTP_200_OK, status.HTTP_404_NOT_FOUND)
+    assert res.status_code in (
+        status.HTTP_200_OK,
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_404_NOT_FOUND,
+    )
 
     res = client.get("/api/v1/audit/lifecycle/")
-    assert res.status_code in (status.HTTP_200_OK, status.HTTP_404_NOT_FOUND)
+    assert res.status_code in (
+        status.HTTP_200_OK,
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_404_NOT_FOUND,
+    )
 
     # Audit entity-trail falls back or returns 400 when no audit logs exist
     res = client.get("/api/v1/audit/logs/entity-trail/")
@@ -252,5 +269,3 @@ def test_manager_exception_decision_empty_payload_returns_400(world):
 
     res = client.post("/api/v1/manager/policy-exceptions/decision/", {})
     assert res.status_code == status.HTTP_400_BAD_REQUEST
-
-

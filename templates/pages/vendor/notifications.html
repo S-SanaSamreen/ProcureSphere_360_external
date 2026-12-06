@@ -66,19 +66,25 @@
                     <div class="flex-grow-1">
                         <div class="d-flex flex-wrap justify-content-between align-items-center mb-1">
                             <h6 class="fw-bold text-dark mb-0 {% if not notif.is_read %}fw-bolder{% endif %}">
-                                {{ notif.title }}
+                                {{ notif.display_title }}
                             </h6>
                             <span class="small text-muted" style="font-size: 0.75rem;">
                                 <i class="fa-regular fa-clock me-1"></i> {{ notif.created_at|timesince }} ago
                             </span>
                         </div>
-                        <p class="text-secondary small mb-2">{{ notif.message }}</p>
+                        <p class="text-secondary small mb-2">{{ notif.display_message }}</p>
 
                         <div class="d-flex align-items-center gap-2">
                             {% if notif.target_url %}
-                            <a href="{{ notif.target_url }}" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill" style="font-size: 0.75rem;">
-                                View Details &rarr;
-                            </a>
+                                {% if '/orders/' in notif.target_url and not '/vendor/purchase-orders/' in notif.target_url %}
+                                <a href="/vendor/purchase-orders/{{ notif.target_url|cut:'/orders/' }}" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill" style="font-size: 0.75rem;">
+                                    View Details &rarr;
+                                </a>
+                                {% else %}
+                                <a href="{{ notif.target_url }}" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill" style="font-size: 0.75rem;">
+                                    View Details &rarr;
+                                </a>
+                                {% endif %}
                             {% endif %}
 
                             {% if not notif.is_read %}

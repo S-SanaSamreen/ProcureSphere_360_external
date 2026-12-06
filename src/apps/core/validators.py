@@ -59,7 +59,9 @@ def validate_pan_number(value: str) -> str:
     norm = normalize_tax_identifier(value)
     if not PAN_REGEX.match(norm):
         raise ValidationError(
-            _("Invalid PAN format. PAN must be 10 characters: 5 uppercase letters, 4 digits, 1 uppercase letter (e.g. ABCDE1234F).")
+            _(
+                "Invalid PAN format. PAN must be 10 characters: 5 uppercase letters, 4 digits, 1 uppercase letter (e.g. ABCDE1234F)."
+            )
         )
     return norm
 
@@ -75,7 +77,9 @@ def validate_gstin(value: str) -> str:
     norm = normalize_tax_identifier(value)
     if not GSTIN_REGEX.match(norm):
         raise ValidationError(
-            _("Invalid GSTIN format. GSTIN must be 15 alphanumeric characters (e.g. 29ABCDE1234F1Z5).")
+            _(
+                "Invalid GSTIN format. GSTIN must be 15 alphanumeric characters (e.g. 29ABCDE1234F1Z5)."
+            )
         )
     return norm
 
@@ -96,8 +100,6 @@ def validate_pan_gstin_consistency(pan: str, gstin: str) -> None:
                     f"which does not match the separate PAN '{norm_pan}'."
                 )
             )
-
-
 
 
 CORPORATE_NAME_SUFFIXES = re.compile(
@@ -131,9 +133,7 @@ def validate_legal_name(value: str) -> str:
     if not any(c.isalpha() for c in val):
         raise ValidationError(_("Legal name must contain alphabetic characters."))
     if re.search(r"[^A-Za-z0-9\s\.&,'\-/()]", val):
-        raise ValidationError(
-            _("Legal name contains invalid special characters.")
-        )
+        raise ValidationError(_("Legal name contains invalid special characters."))
     if re.search(r"(?:[a-zA-Z]{2,}\d+|\d+[a-zA-Z]{2,})", val):
         raise ValidationError(
             _("Legal name cannot contain arbitrary character-digit soup (e.g. tdgdtgd12).")
@@ -169,20 +169,24 @@ def validate_tax_id_number(value: str) -> str:
     if not val:
         raise ValidationError(_("Tax identification number is required."))
     if len(val) < 5 or len(val) > 30:
-        raise ValidationError(
-            _("Tax identification number must be between 5 and 30 characters.")
-        )
+        raise ValidationError(_("Tax identification number must be between 5 and 30 characters."))
     if "--" in val or "//" in val or val.startswith("-") or val.endswith("-"):
         raise ValidationError(
-            _("Tax identification number cannot contain consecutive hyphens (--) or leading/trailing hyphens.")
+            _(
+                "Tax identification number cannot contain consecutive hyphens (--) or leading/trailing hyphens."
+            )
         )
     if val.isdigit():
         raise ValidationError(
-            _("Tax ID cannot be a raw unformatted number. Must follow a standard formatted tax identifier: e.g. TAX-12345678, US EIN (12-3456789), PAN, or GSTIN.")
+            _(
+                "Tax ID cannot be a raw unformatted number. Must follow a standard formatted tax identifier: e.g. TAX-12345678, US EIN (12-3456789), PAN, or GSTIN."
+            )
         )
     if not TAX_ID_PATTERN.match(val):
         raise ValidationError(
-            _("Invalid Tax ID format. Use standard format: e.g. TAX-12345678, US EIN (12-3456789), PAN (ABCDE1234F), or GSTIN (29ABCDE1234F1Z5).")
+            _(
+                "Invalid Tax ID format. Use standard format: e.g. TAX-12345678, US EIN (12-3456789), PAN (ABCDE1234F), or GSTIN (29ABCDE1234F1Z5)."
+            )
         )
     return val
 
@@ -202,16 +206,18 @@ def validate_optional_phone_number(value: str) -> str:
     if not raw:
         return ""
     if re.search(r"[A-Za-z]", raw):
-        raise ValidationError(
-            _("Phone number cannot contain letters or alphabetic characters.")
-        )
+        raise ValidationError(_("Phone number cannot contain letters or alphabetic characters."))
     if not re.match(r"^[0-9+\s\-().]+$", raw):
         raise ValidationError(
-            _("Phone number contains invalid characters. Enter a valid 10-digit mobile number (e.g. 9876543210 or +91 9876543210).")
+            _(
+                "Phone number contains invalid characters. Enter a valid 10-digit mobile number (e.g. 9876543210 or +91 9876543210)."
+            )
         )
     if "--" in raw or ".." in raw or raw.endswith("-") or raw.startswith("-"):
         raise ValidationError(
-            _("Invalid phone number format. Enter a valid 10-digit mobile number (e.g. 9876543210 or +91 9876543210).")
+            _(
+                "Invalid phone number format. Enter a valid 10-digit mobile number (e.g. 9876543210 or +91 9876543210)."
+            )
         )
 
     digits = re.sub(r"\D", "", raw)
@@ -240,6 +246,7 @@ def validate_optional_phone_number(value: str) -> str:
             _("10-digit mobile number must start with 6, 7, 8, or 9 (e.g. 9876543210).")
         )
     return "+91" + subscriber
+
 
 def check_upload_rate_limit(key: str, max_requests: int = 10, window_seconds: int = 60):
     """
@@ -298,7 +305,9 @@ def validate_file_upload(file, allowed_extensions=None):
         raise ValidationError(_("File must have a valid extension."))
 
     ext = os.path.splitext(file_name)[1][1:].lower()
-    permitted_extensions = set(allowed_extensions) if allowed_extensions is not None else ALLOWED_EXTENSIONS
+    permitted_extensions = (
+        set(allowed_extensions) if allowed_extensions is not None else ALLOWED_EXTENSIONS
+    )
     if ext not in permitted_extensions:
         raise ValidationError(
             _(
@@ -331,9 +340,7 @@ def validate_file_upload(file, allowed_extensions=None):
         }.get(ext, set())
         valid_mimes = allowed_mimes | generic_fallbacks
         if allowed_mimes and raw_mime not in valid_mimes:
-            raise ValidationError(
-                _(f"Invalid MIME type '{content_type}' for .{ext} file.")
-            )
+            raise ValidationError(_(f"Invalid MIME type '{content_type}' for .{ext} file."))
 
     # 4. Binary signature & content validation (with pointer preservation)
     initial_pos = None
@@ -409,7 +416,9 @@ def validate_file_upload(file, allowed_extensions=None):
                         )
             except zipfile.BadZipFile:
                 raise ValidationError(
-                    _(f"Invalid file content for .{ext}. The file is corrupt or not a valid archive.")
+                    _(
+                        f"Invalid file content for .{ext}. The file is corrupt or not a valid archive."
+                    )
                 )
 
         elif ext == "csv":
@@ -419,13 +428,13 @@ def validate_file_upload(file, allowed_extensions=None):
                 raise ValidationError(_("CSV file is empty."))
             # Reject known binary executable headers first
             binary_headers = (
-                b"MZ",                     # DOS / PE executable
-                b"%PDF-",                  # PDF
-                b"PK\x03\x04",             # ZIP / OpenXML
-                b"\x7fELF",                # ELF executable
-                b"\x89PNG",                # PNG
-                b"\xff\xd8\xff",           # JPEG
-                b"\xd0\xcf\x11\xe0",       # OLECF (doc/xls)
+                b"MZ",  # DOS / PE executable
+                b"%PDF-",  # PDF
+                b"PK\x03\x04",  # ZIP / OpenXML
+                b"\x7fELF",  # ELF executable
+                b"\x89PNG",  # PNG
+                b"\xff\xd8\xff",  # JPEG
+                b"\xd0\xcf\x11\xe0",  # OLECF (doc/xls)
             )
             if any(sample.startswith(sig) for sig in binary_headers):
                 raise ValidationError(
@@ -452,13 +461,13 @@ def validate_file_upload(file, allowed_extensions=None):
         elif ext == "txt":
             sample = file.read(4096)
             binary_headers = (
-                b"MZ",                     # DOS / PE executable
-                b"%PDF-",                  # PDF
-                b"PK\x03\x04",             # ZIP / OpenXML
-                b"\x7fELF",                # ELF executable
-                b"\x89PNG",                # PNG
-                b"\xff\xd8\xff",           # JPEG
-                b"\xd0\xcf\x11\xe0",       # OLECF (doc/xls)
+                b"MZ",  # DOS / PE executable
+                b"%PDF-",  # PDF
+                b"PK\x03\x04",  # ZIP / OpenXML
+                b"\x7fELF",  # ELF executable
+                b"\x89PNG",  # PNG
+                b"\xff\xd8\xff",  # JPEG
+                b"\xd0\xcf\x11\xe0",  # OLECF (doc/xls)
             )
             if any(sample.startswith(sig) for sig in binary_headers):
                 raise ValidationError(
@@ -593,9 +602,7 @@ def validate_invoice_number(value: str) -> str:
     validate_no_html_or_script(val, field_label="Invoice Number")
 
     if len(val) < 3 or len(val) > 50:
-        raise ValidationError(
-            _("Invoice Number must be between 3 and 50 characters.")
-        )
+        raise ValidationError(_("Invoice Number must be between 3 and 50 characters."))
 
     # Allow: start/end with alphanumeric, middle may include hyphens, underscores, slashes
     # Also allow pure alphanumeric (no special chars) of length 3-50
@@ -657,7 +664,9 @@ def validate_resolution_notes(value: str) -> str:
 
     if len(val) < 10:
         raise ValidationError(
-            _("Resolution notes must be at least 10 characters long to provide an adequate audit justification.")
+            _(
+                "Resolution notes must be at least 10 characters long to provide an adequate audit justification."
+            )
         )
 
     if len(val) > 2000:
@@ -667,19 +676,25 @@ def validate_resolution_notes(value: str) -> str:
     letters = re.findall(r"[a-zA-Z]", val)
     if len(letters) < 5:
         raise ValidationError(
-            _("Resolution notes must contain meaningful explanatory text with at least 5 letters, not solely numbers or symbols.")
+            _(
+                "Resolution notes must contain meaningful explanatory text with at least 5 letters, not solely numbers or symbols."
+            )
         )
 
     # Check against repetitive characters (e.g. 1111111111, aaaaaaaa)
     cleaned_no_spaces = re.sub(r"\s+", "", val)
     if len(set(cleaned_no_spaces)) < 4:
         raise ValidationError(
-            _("Resolution notes cannot consist of repeated characters or gibberish. Please provide a descriptive justification.")
+            _(
+                "Resolution notes cannot consist of repeated characters or gibberish. Please provide a descriptive justification."
+            )
         )
 
     if re.search(r"(.)\1{5,}", val):
         raise ValidationError(
-            _("Resolution notes contain repetitive character sequences. Please provide a descriptive justification.")
+            _(
+                "Resolution notes contain repetitive character sequences. Please provide a descriptive justification."
+            )
         )
 
     return val
@@ -707,7 +722,9 @@ def validate_payment_reference(value: str) -> str:
 
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9\-_/]{4,48}[A-Za-z0-9]$", val):
         raise ValidationError(
-            _("Invalid Transaction Reference / UTR format. Only alphanumeric characters, hyphens (-), and slashes (/) are permitted (e.g., UTR-2026-981023, CMS1234567890). Special characters like !@#$%^&*() are prohibited.")
+            _(
+                "Invalid Transaction Reference / UTR format. Only alphanumeric characters, hyphens (-), and slashes (/) are permitted (e.g., UTR-2026-981023, CMS1234567890). Special characters like !@#$%^&*() are prohibited."
+            )
         )
 
     return val

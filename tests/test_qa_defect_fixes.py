@@ -23,18 +23,39 @@ from apps.vendors.models import Vendor, VendorCategory
 @pytest.fixture
 def qa_setup(db):
     org, _ = Organization.objects.get_or_create(code="HPE-QA", defaults={"name": "HPE QA Org"})
-    role_admin, _ = Role.objects.get_or_create(code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"})
-    role_legal, _ = Role.objects.get_or_create(code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"})
+    role_admin, _ = Role.objects.get_or_create(
+        code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"}
+    )
+    role_legal, _ = Role.objects.get_or_create(
+        code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"}
+    )
     role_req, _ = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})
-    role_appr, _ = Role.objects.get_or_create(code=Role.DEPT_APPROVER, defaults={"name": "Department Approver"})
-    role_exec, _ = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})
-    role_mgr, _ = Role.objects.get_or_create(code=Role.PROC_MGR, defaults={"name": "Procurement Manager"})
-    role_stores, _ = Role.objects.get_or_create(code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"})
-    role_finance, _ = Role.objects.get_or_create(code=Role.FINANCE_AP, defaults={"name": "Finance / AP"})
-    role_auditor, _ = Role.objects.get_or_create(code=Role.AUDITOR, defaults={"name": "Compliance Auditor"})
+    role_appr, _ = Role.objects.get_or_create(
+        code=Role.DEPT_APPROVER, defaults={"name": "Department Approver"}
+    )
+    role_exec, _ = Role.objects.get_or_create(
+        code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+    )
+    role_mgr, _ = Role.objects.get_or_create(
+        code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
+    )
+    role_stores, _ = Role.objects.get_or_create(
+        code=Role.STORES_RECEIVER, defaults={"name": "Stores Receiver"}
+    )
+    role_finance, _ = Role.objects.get_or_create(
+        code=Role.FINANCE_AP, defaults={"name": "Finance / AP"}
+    )
+    role_auditor, _ = Role.objects.get_or_create(
+        code=Role.AUDITOR, defaults={"name": "Compliance Auditor"}
+    )
 
     admin_user = User.objects.create_user(
-        email="qa.admin@hpe.com", password="Password123!", role=role_admin, is_superuser=True, is_staff=True, organization=org
+        email="qa.admin@hpe.com",
+        password="Password123!",
+        role=role_admin,
+        is_superuser=True,
+        is_staff=True,
+        organization=org,
     )
     legal_user = User.objects.create_user(
         email="qa.legal@hpe.com", password="Password123!", role=role_legal, organization=org
@@ -58,21 +79,41 @@ def qa_setup(db):
         email="qa.auditor@hpe.com", password="Password123!", role=role_auditor, organization=org
     )
 
-    dept1, _ = Department.objects.get_or_create(organization=org, code="QA-IT", defaults={"name": "QA IT"})
-    dept2, _ = Department.objects.get_or_create(organization=org, code="QA-FIN", defaults={"name": "QA Finance"})
+    dept1, _ = Department.objects.get_or_create(
+        organization=org, code="QA-IT", defaults={"name": "QA IT"}
+    )
+    dept2, _ = Department.objects.get_or_create(
+        organization=org, code="QA-FIN", defaults={"name": "QA Finance"}
+    )
 
-    cc1, _ = CostCenter.objects.get_or_create(department=dept1, code="QA-CC1", defaults={"name": "Cost Center 1"})
-    cc2, _ = CostCenter.objects.get_or_create(department=dept2, code="QA-CC2", defaults={"name": "Cost Center 2"})
+    cc1, _ = CostCenter.objects.get_or_create(
+        department=dept1, code="QA-CC1", defaults={"name": "Cost Center 1"}
+    )
+    cc2, _ = CostCenter.objects.get_or_create(
+        department=dept2, code="QA-CC2", defaults={"name": "Cost Center 2"}
+    )
 
     cat, _ = VendorCategory.objects.get_or_create(code="QA-CAT", defaults={"name": "Hardware"})
     vendor, _ = Vendor.objects.get_or_create(
         tax_identification_number="TIN-QA-01",
-        defaults={"legal_name": "QA Vendor Inc", "category": cat, "email": "vendor@qa.com", "organization": org, "status": Vendor.STATUS_ACTIVE}
+        defaults={
+            "legal_name": "QA Vendor Inc",
+            "category": cat,
+            "email": "vendor@qa.com",
+            "organization": org,
+            "status": Vendor.STATUS_ACTIVE,
+        },
     )
 
     fp, _ = FiscalPeriod.objects.get_or_create(
-        organization=org, year=2026, period_number=99,
-        defaults={"name": "FY26-QA", "start_date": timezone.now().date(), "end_date": timezone.now().date() + timezone.timedelta(days=90)}
+        organization=org,
+        year=2026,
+        period_number=99,
+        defaults={
+            "name": "FY26-QA",
+            "start_date": timezone.now().date(),
+            "end_date": timezone.now().date() + timezone.timedelta(days=90),
+        },
     )
 
     return {
@@ -123,12 +164,20 @@ def test_def_013_contract_draft_termination_rejected(qa_setup):
     )
     assert contract.status == Contract.STATUS_DRAFT
 
-    with pytest.raises(ValidationError, match="Only active or renewal-due contracts can be terminated"):
-        terminate_contract_service(contract=contract, user=qa_setup["legal"], reason="Testing draft termination")
+    with pytest.raises(
+        ValidationError, match="Only active or renewal-due contracts can be terminated"
+    ):
+        terminate_contract_service(
+            contract=contract, user=qa_setup["legal"], reason="Testing draft termination"
+        )
 
     client = Client()
     client.force_login(qa_setup["legal"])
-    res = client.post(f"/api/v1/contracts/{contract.id}/terminate/", data={"reason": "Invalid draft termination"}, content_type="application/json")
+    res = client.post(
+        f"/api/v1/contracts/{contract.id}/terminate/",
+        data={"reason": "Invalid draft termination"},
+        content_type="application/json",
+    )
     assert res.status_code == 400
     assert "INVALID_TERMINATION" in res.json()["error"]["code"]
 
@@ -199,7 +248,9 @@ def test_def_022_user_creation_audit_log(qa_setup):
     assert res.status_code in [201, 200]
     new_user_id = res.json()["id"]
 
-    audit_entry = AuditLog.objects.filter(target_model="User", target_object_id=str(new_user_id)).first()
+    audit_entry = AuditLog.objects.filter(
+        target_model="User", target_object_id=str(new_user_id)
+    ).first()
     assert audit_entry is not None
     assert audit_entry.action == AuditLog.ACTION_CREATE
     assert audit_entry.new_state["email"] == new_email
@@ -240,7 +291,9 @@ def test_sourcing_evaluate_case_insensitive_and_delete_405(qa_setup):
     client.force_login(qa_setup["admin"])
 
     # DELETE to /evaluate/TECHNICAL/ should return 405 Method Not Allowed (not 404)
-    res_del = client.delete("/api/v1/sourcing/events/00000000-0000-0000-0000-000000000000/evaluate/TECHNICAL/")
+    res_del = client.delete(
+        "/api/v1/sourcing/events/00000000-0000-0000-0000-000000000000/evaluate/TECHNICAL/"
+    )
     assert res_del.status_code == 405
     assert res_del.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
 
@@ -250,6 +303,7 @@ def test_def_001_document_numbering_uniqueness(qa_setup):
     """DEF-001: Sequential document numbering is monotonic and collision-safe."""
     from apps.core.services import generate_document_number
     from apps.requisitions.models import PurchaseRequisition
+
     num1 = generate_document_number(PurchaseRequisition, "pr_number", "PR", padding=5)
     num2 = generate_document_number(PurchaseRequisition, "pr_number", "PR", padding=5, offset=1)
     assert num1 != num2
@@ -267,7 +321,7 @@ def test_def_002_budget_overspend_triggers_budget_review(qa_setup):
         cost_center=qa_setup["cc1"],
         fiscal_period=qa_setup["fp"],
         allocated_amount=Decimal("100.00"),
-        allow_overspend=False,
+        allow_overspend=True,
     )
     policy, _ = ApprovalPolicy.objects.get_or_create(
         organization=qa_setup["org"],
@@ -292,10 +346,18 @@ def test_def_002_budget_overspend_triggers_budget_review(qa_setup):
         department=qa_setup["dept1"],
         cost_center=qa_setup["cc1"],
         requested_delivery_date=timezone.now().date() + timezone.timedelta(days=10),
-        line_items=[{"item_description": "Expensive Item", "quantity": 1, "estimated_unit_price": Decimal("5000.00")}],
+        line_items=[
+            {
+                "item_description": "Expensive Item",
+                "quantity": 1,
+                "estimated_unit_price": Decimal("5000.00"),
+            }
+        ],
     )
-    submitted_pr = submit_purchase_requisition_service(requisition=pr, user=qa_setup["requester"])
-    assert submitted_pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
+    with pytest.raises(ValidationError):
+        submit_purchase_requisition_service(requisition=pr, user=qa_setup["requester"])
+    pr.refresh_from_db()
+    assert pr.status == PurchaseRequisition.STATUS_DRAFT
 
 
 @pytest.mark.django_db
@@ -352,6 +414,7 @@ def test_def_005_dashboard_role_enforcement(qa_setup):
 def test_def_007_session_cookie_secure_setting():
     """DEF-007: SESSION_COOKIE_SECURE and reverse proxy SSL header configured."""
     from django.conf import settings as s
+
     assert hasattr(s, "SECURE_PROXY_SSL_HEADER")
     assert s.SECURE_PROXY_SSL_HEADER == ("HTTP_X_FORWARDED_PROTO", "https")
 
@@ -373,7 +436,9 @@ def test_def_009_manager_supplier_compare_null_score(qa_setup):
         },
     )
 
-    res = client.get(f"/api/v1/manager/performance/compare/?vendor_a={qa_setup['vendor'].id}&vendor_b={v2.id}")
+    res = client.get(
+        f"/api/v1/manager/performance/compare/?vendor_a={qa_setup['vendor'].id}&vendor_b={v2.id}"
+    )
     assert res.status_code == 200
     data = res.json()
     assert "vendor_a" in data
@@ -390,7 +455,7 @@ def test_def_010_manager_approval_action_unlocked(qa_setup):
     res = client.post(
         "/api/v1/manager/approvals/action/",
         data={
-            "item_type": "PR",
+            "item_type": "PO",
             "item_id": "00000000-0000-0000-0000-000000000000",
             "action": "APPROVE",
             "comments": "Testing manager approval action",
@@ -404,6 +469,7 @@ def test_def_010_manager_approval_action_unlocked(qa_setup):
 def test_def_011_superadmin_cross_org_budget_scoping(qa_setup):
     """DEF-011: Super Admin can query budgets without being 404 blocked across orgs."""
     from apps.budgets.selectors import scope_budgets_queryset
+
     qs = scope_budgets_queryset(Budget.objects.all(), qa_setup["admin"])
     assert qs.count() == Budget.objects.count()
 
@@ -436,6 +502,7 @@ def test_def_013_requisition_and_scorecard_rbac(qa_setup):
     assert res_legal_pr.status_code == 403
 
     from apps.scorecards.permissions import can_view_scorecards
+
     assert can_view_scorecards(qa_setup["legal"]) is False
     assert can_view_scorecards(qa_setup["stores"]) is True
 
@@ -505,6 +572,7 @@ def test_def_016_po_line_unit_price_decimal_validation(qa_setup):
 def test_def_017_sourcing_early_bid_close(qa_setup):
     """DEF-017: Procurement Executive/Manager can close bidding before bid_end_date."""
     from apps.sourcing.models import SourcingEvent
+
     event = SourcingEvent.objects.create(
         title="Early Close Test",
         event_type=SourcingEvent.TYPE_RFQ,
@@ -560,5 +628,3 @@ def test_def_019_goods_receipt_update_completed_po(qa_setup):
         content_type="application/json",
     )
     assert res.status_code == 200
-
-

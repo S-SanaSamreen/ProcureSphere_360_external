@@ -12,6 +12,10 @@
     <link rel="icon" type="image/webp" href="{% static 'icons/favicon.webp' %}">
     <link rel="apple-touch-icon" href="{% static 'icons/apple-touch-icon.webp' %}">
     <link rel="manifest" href="{% static 'icons/site.webmanifest' %}">
+    <!-- CDN Preconnects for Faster Handshakes -->
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://unpkg.com" crossorigin>
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- Font Awesome -->
@@ -25,10 +29,124 @@
     <!-- Custom Design System Styles -->
     <link href="/static/css/style.css?v=ps_checkbox_focus_v1" rel="stylesheet">
     <!-- HTMX Library -->
-    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
-    <!-- Chart.js 4.4 JS -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="https://unpkg.com/htmx.org@1.9.10/dist/htmx.min.js"></script>
+    <!-- Chart.js 4.4 JS (deferred to prevent render-blocking) -->
+    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script>
+        // Forward navigation & bfcache anti-tamper guard: if user backed out / exited, block dashboard restoration
+        (function() {
+            try {
+                var hasSubpageHistory = (
+                    sessionStorage.getItem('ps_visited_subpage') === 'true' ||
+                    sessionStorage.getItem('ps360_active_subpage') ||
+                    sessionStorage.getItem('ps_last_subpage_path') ||
+                    sessionStorage.getItem('ps_is_internal_navigation') === 'true'
+                );
+                sessionStorage.removeItem('ps_is_internal_navigation');
+                sessionStorage.removeItem('ps360_user_signed_out');
+                localStorage.removeItem('ps360_user_signed_out');
+                document.cookie = "ps360_user_signed_out=; path=/; max-age=0; SameSite=Lax";
+                document.cookie = "ps360_just_logged_out=; path=/; max-age=0; SameSite=Lax";
+            } catch(e) {}
+        })();
+    </script>
     <style>
+        /* ========================================================================= */
+        /* UNIVERSAL ENTERPRISE PAGINATION DESIGN SYSTEM                             */
+        /* Consistent, accessible, modern pagination applied across all modules      */
+        /* ========================================================================= */
+        .pagination {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 5px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            list-style: none !important;
+        }
+
+        .pagination .page-item {
+            margin: 0 !important;
+        }
+
+        .pagination .page-link {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            min-width: 36px !important;
+            height: 36px !important;
+            padding: 0 12px !important;
+            font-size: 0.8125rem !important; /* 13px */
+            font-weight: 500 !important;
+            color: #475569 !important; /* Slate 600 */
+            background-color: #FFFFFF !important;
+            border: 1px solid #E2E8F0 !important; /* Slate 200 */
+            border-radius: 8px !important;
+            text-decoration: none !important;
+            transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
+            user-select: none !important;
+            line-height: 1 !important;
+        }
+
+        .pagination .page-link:hover:not(.disabled):not(:disabled) {
+            color: #1D4ED8 !important; /* Blue 700 */
+            background-color: #EFF6FF !important; /* Blue 50 */
+            border-color: #BFDBFE !important; /* Blue 200 */
+            transform: translateY(-1px) !important;
+            box-shadow: 0 2px 4px rgba(37, 99, 235, 0.08) !important;
+        }
+
+        .pagination .page-link:focus,
+        .pagination .page-link:focus-visible {
+            outline: none !important;
+            border-color: #3B82F6 !important;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2) !important;
+        }
+
+        /* Active Page State */
+        .pagination .page-item.active .page-link,
+        .pagination .page-link.active {
+            color: #FFFFFF !important;
+            background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+            border-color: #1D4ED8 !important;
+            font-weight: 600 !important;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3) !important;
+            transform: none !important;
+            cursor: default !important;
+            pointer-events: none !important;
+        }
+
+        /* Disabled State */
+        .pagination .page-item.disabled .page-link,
+        .pagination .page-link:disabled,
+        .pagination .page-link.disabled {
+            color: #94A3B8 !important; /* Slate 400 */
+            background-color: #F8FAFC !important; /* Slate 50 */
+            border-color: #E2E8F0 !important;
+            opacity: 0.65 !important;
+            cursor: not-allowed !important;
+            pointer-events: none !important;
+            box-shadow: none !important;
+            transform: none !important;
+        }
+
+        /* Ellipsis / Separator */
+        .pagination .page-item.disabled .page-link.ellipsis,
+        .pagination .page-link.ellipsis {
+            border-color: transparent !important;
+            background-color: transparent !important;
+            color: #64748B !important;
+            font-size: 1rem !important;
+            min-width: 24px !important;
+            padding: 0 4px !important;
+            letter-spacing: 2px !important;
+        }
+
+        /* Card footer wrapper styling */
+        .card-footer:has(.pagination) {
+            background-color: #FFFFFF !important;
+            border-top: 1px solid #E2E8F0 !important;
+        }
+
         /* ========================================================================= */
         /* GLOBAL LIGHT BLUE ENTERPRISE NAVBAR & SIDEBAR THEME                       */
         /* Enforced across ALL dashboards and role-based portals globally            */
@@ -1388,7 +1506,11 @@
                     <p class="text-secondary small mb-3">You are currently signed into ProcureSphere 360. Do you want to sign out of your session, or stay on your dashboard?</p>
                     <div class="d-flex flex-column gap-2">
                         <button type="button" class="btn btn-outline-secondary rounded-pill py-2 fw-semibold" id="stay-signed-in-btn" data-bs-dismiss="modal">Stay on Dashboard</button>
-                        <a href="/logout/" class="btn btn-danger rounded-pill py-2 fw-bold text-white text-decoration-none" id="signout-confirm-action-btn">Sign Out</a>
+                        <form method="POST" action="/logout/" id="signout-confirm-form" class="m-0 p-0">
+                            {% csrf_token %}
+                            <input type="hidden" name="reason" value="signed_out">
+                            <button type="submit" class="btn btn-danger rounded-pill py-2 w-100 fw-bold text-white border-0 shadow-sm" id="signout-confirm-action-btn" href="/logout/">Sign Out</button>
+                        </form>
                     </div>
                     <span id="signout-modal-timer" class="text-muted small mt-3 d-block" style="font-size: 11.5px;">
                         <i class="fa-regular fa-clock me-1"></i>Closing automatically in <strong id="signout-countdown-sec">6</strong>s
@@ -1402,7 +1524,7 @@
     <!-- Bootstrap JS Bundle -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <!-- Custom Application JS -->
-    <script src="/static/js/app.js?v=ps_nav_v10"></script>
+    <script src="/static/js/app.js?v=ps_nav_v18"></script>
     {% if request.user.is_authenticated %}
     <script>
       window.PS360_SESSION_CONFIG = {
@@ -1592,10 +1714,89 @@
         document.addEventListener('DOMContentLoaded', initSidebarToggle);
         document.body.addEventListener('htmx:afterSettle', initSidebarToggle);
 
-        // Instant visual feedback for clicked sidebar menu item
+        // Universal Sidebar Scroll State Preservation Controller
+        function getSidebarScrollContainer() {
+            const scrollable = document.querySelector(
+                '.sa-nav-scroll, aside nav.overflow-y-auto, [id$="Sidebar"] nav.overflow-y-auto, [id$="Nav"].overflow-y-auto, aside nav, [id$="Sidebar"] nav, aside .offcanvas-body'
+            );
+            if (scrollable) return scrollable;
+            const aside = document.querySelector('aside.sa-sidebar-desktop, aside.enterprise-sidebar, [id$="Sidebar"], aside');
+            if (aside) {
+                return aside.querySelector('.sa-nav-scroll, nav, .overflow-y-auto, .offcanvas-body') || aside;
+            }
+            return null;
+        }
+
+        function restoreSidebarScrollState() {
+            const el = getSidebarScrollContainer();
+            if (!el) return;
+
+            let targetScroll = null;
+            try {
+                const saved = sessionStorage.getItem('ps_sidebar_scroll_pos');
+                if (saved !== null && saved !== '') {
+                    const parsed = parseInt(saved, 10);
+                    if (!isNaN(parsed) && parsed >= 0) {
+                        targetScroll = parsed;
+                    }
+                }
+            } catch (e) {}
+
+            const apply = function() {
+                if (targetScroll !== null && targetScroll > 0) {
+                    el.scrollTop = targetScroll;
+                } else if (targetScroll === null) {
+                    try {
+                        const activeLink = el.querySelector(
+                            'a.active, a.active-nav-item, .sa-nav-link.active, .vendor-navlink.active-nav-item, .approver-navlink.active-nav-item'
+                        );
+                        if (activeLink) {
+                            const elRect = el.getBoundingClientRect();
+                            const linkRect = activeLink.getBoundingClientRect();
+                            if (linkRect.top < elRect.top || linkRect.bottom > elRect.bottom) {
+                                activeLink.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+                            }
+                        }
+                    } catch (err) {}
+                }
+            };
+
+            apply();
+            requestAnimationFrame(apply);
+            setTimeout(apply, 30);
+            setTimeout(apply, 100);
+        }
+
+        function bindSidebarScrollTracking() {
+            const el = getSidebarScrollContainer();
+            if (!el || el._psScrollTracked) return;
+            el._psScrollTracked = true;
+            el.addEventListener('scroll', function() {
+                try {
+                    sessionStorage.setItem('ps_sidebar_scroll_pos', String(el.scrollTop));
+                } catch (e) {}
+            }, { passive: true });
+        }
+
+        // Restore immediately and bind tracking
+        restoreSidebarScrollState();
+        bindSidebarScrollTracking();
+        document.addEventListener('DOMContentLoaded', function() {
+            restoreSidebarScrollState();
+            bindSidebarScrollTracking();
+        });
+        window.addEventListener('pageshow', restoreSidebarScrollState);
+
+        // Instant visual feedback for clicked sidebar menu item & preserve scroll position
         document.addEventListener('click', function(e) {
             const link = e.target.closest('aside nav a, aside .sidebar-nav-container a, [id$="Sidebar"] nav a, [id$="Nav"] a, .sa-nav-link, .vendor-navlink, .unified-navlink, .finance-navlink, .proc-navlink, .req-navlink, .manager-nav-link');
             if (link && !link.getAttribute('href')?.startsWith('#') && link.getAttribute('href') !== '/logout/') {
+                const sc = getSidebarScrollContainer();
+                if (sc && sc.scrollTop >= 0) {
+                    try {
+                        sessionStorage.setItem('ps_sidebar_scroll_pos', String(sc.scrollTop));
+                    } catch (err) {}
+                }
                 const nav = link.closest('nav, aside, [id$="Sidebar"]');
                 if (nav) {
                     nav.querySelectorAll('a.active, a.active-nav-item').forEach(el => {

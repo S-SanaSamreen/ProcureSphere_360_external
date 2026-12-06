@@ -515,35 +515,165 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    // Intercept logout links to trigger session termination and redirect directly to /login/
-    document.addEventListener('click', function (e) {
-        const logoutLink = e.target.closest('a[href="/logout/"], a[href^="/logout"], #signout-confirm-action-btn');
-        if (logoutLink) {
-            e.preventDefault();
+    function markUserSignedOut() {
+        try {
+            sessionStorage.setItem('ps360_user_signed_out', 'true');
+            localStorage.setItem('ps360_user_signed_out', String(Date.now()));
+            const isHttps = window.location.protocol === 'https:';
+            const secureFlag = isHttps ? '; Secure' : '';
+            document.cookie = "ps360_just_logged_out=1; path=/; max-age=300; SameSite=Lax" + secureFlag;
+            document.cookie = "ps360_user_signed_out=1; path=/; max-age=300; SameSite=Lax" + secureFlag;
+            sessionStorage.removeItem('ps_portal_initialized');
+            sessionStorage.removeItem('ps360_tab_session_id');
+            localStorage.removeItem('ps360_active_session_id');
+            localStorage.removeItem('ps360_active_session_time');
+            localStorage.removeItem('ps360_idle_last_activity_ms');
+            localStorage.removeItem('ps360_idle_expired_at_ms');
+        } catch (e) {}
+
+        // Send background beacon to immediately terminate session on server
+        try {
+            if (navigator.sendBeacon) {
+                const payload = new Blob([JSON.stringify({ exit: true })], { type: 'application/json' });
+                navigator.sendBeacon('/api/v1/auth/session-exit/', payload);
+            } else {
+                fetch('/api/v1/auth/session-exit/', { method: 'POST', credentials: 'same-origin', keepalive: true });
+            }
+        } catch (bErr) {}
+
+        // Broadcast to all open tabs so they auto-logout immediately
+        if (window.BroadcastChannel) {
             try {
-                sessionStorage.removeItem('ps_nav_stack');
-                sessionStorage.removeItem('ps_nav_index');
-                sessionStorage.removeItem('ps_just_logged_in');
-                sessionStorage.removeItem('ps_visited_subpage');
-                sessionStorage.removeItem('ps_last_subpage_path');
-                sessionStorage.removeItem('ps_active_tab');
-            } catch (err) {}
-            const targetUrl = logoutLink.getAttribute('href') || '/logout/';
-            fetch(targetUrl, {
-                method: 'GET',
-                credentials: 'same-origin',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            }).finally(function () {
-                window.location.replace('/login/');
-            });
+                const bc = new BroadcastChannel('ps360_session_channel');
+                bc.postMessage({ type: 'SIGN_OUT', timestamp: Date.now() });
+                bc.close();
+            } catch (bcErr) {}
+        }
+    }
+    window.PSMarkSignedOut = markUserSignedOut;
+
+    function performSignout(redirectUrl) {
+        redirectUrl = redirectUrl || '/login/?reason=signed_out';
+        markUserSignedOut();
+
+        try {
+            window.location.replace(redirectUrl);
+            return;
+        } catch (repErr) {}
+
+        // 1. If modal form exists, submit it natively with CSRF protection
+        const modalForm = document.getElementById('signout-confirm-form');
+        if (modalForm) {
+            try {
+                modalForm.submit();
+                return;
+            } catch (subErr) {}
+        }
+
+        // 2. If global navbar logout form exists, submit it
+        const navForm = document.getElementById('globalNavbarLogoutForm');
+        if (navForm) {
+            try {
+                navForm.submit();
+                return;
+            } catch (navErr) {}
+        }
+
+        window.location.href = redirectUrl;
+    }
+    window.PSPerformSignout = performSignout;
+
+    // Intercept logout links & forms to trigger session termination and redirect directly to login
+    document.addEventListener('submit', function (e) {
+        if (e.target && (e.target.id === 'signout-confirm-form' || e.target.id === 'globalNavbarLogoutForm' || e.target.getAttribute('action') === '/logout/')) {
+            markUserSignedOut();
+            // Allow native form POST to process directly with CSRF token
         }
     });
 
-    // Restore buttons on page show (e.g. back/forward navigation or browser cache)
-    window.addEventListener('pageshow', function (event) {
-        if (event.persisted) {
-            window.location.reload();
+    document.addEventListener('click', function (e) {
+        const modalBtn = e.target.closest('#signout-confirm-action-btn');
+        if (modalBtn) {
+            e.preventDefault();
+            modalBtn.disabled = true;
+            modalBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-2"></i>Signing Out...';
+            try {
+                sessionStorage.setItem('ps360_user_signed_out', 'true');
+                localStorage.setItem('ps360_user_signed_out', String(Date.now()));
+                const isHttps = window.location.protocol === 'https:';
+                const secureFlag = isHttps ? '; Secure' : '';
+                document.cookie = "ps360_just_logged_out=1; path=/; max-age=300; SameSite=Lax" + secureFlag;
+                document.cookie = "ps360_user_signed_out=1; path=/; max-age=300; SameSite=Lax" + secureFlag;
+            } catch (err) {}
+            const form = modalBtn.closest('form') || document.getElementById('signout-confirm-form');
+            if (form) {
+                form.submit();
+            } else {
+                window.location.replace('/login/?reason=signed_out');
+            }
+            return;
         }
+
+        const logoutLink = e.target.closest('a[href="/logout/"], a[href^="/logout"]');
+        if (logoutLink) {
+            e.preventDefault();
+            performSignout();
+        }
+    });
+
+    // Enforce anti-cache and bfcache protection on back/forward navigation
+    window.addEventListener('pageshow', function (event) {
+        // 1. If returning from an internal subpage: NEVER sign out! Stay on dashboard!
+        try {
+            const hasSubpageHistory = (
+                sessionStorage.getItem('ps_visited_subpage') === 'true' ||
+                sessionStorage.getItem('ps360_active_subpage') ||
+                sessionStorage.getItem('ps_last_subpage_path')
+            );
+            if (hasSubpageHistory) {
+                // Clear any stale sign-out markers that may have been erroneously set during subpage navigation
+                sessionStorage.removeItem('ps360_user_signed_out');
+                localStorage.removeItem('ps360_user_signed_out');
+                document.cookie = "ps360_user_signed_out=; path=/; max-age=0";
+                document.cookie = "ps360_just_logged_out=; path=/; max-age=0";
+                sessionStorage.removeItem('ps_visited_subpage');
+                sessionStorage.removeItem('ps360_active_subpage');
+                sessionStorage.removeItem('ps_last_subpage_path');
+                return; // Cleanly remain on the dashboard
+            }
+
+            // 2. If user explicitly signed out, redirect immediately to login
+            if (sessionStorage.getItem('ps360_user_signed_out') === 'true') {
+                window.location.replace('/login/?reason=signed_out');
+                return;
+            }
+        } catch (e) {}
+
+        // 3. If restored from bfcache on dashboard root AND user was signed out / not returning from subpage
+        if (event.persisted) {
+            try {
+                const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+                const dashboardRoots = [
+                    '/dashboard', '/requester', '/requester/dashboard', '/approver', '/approver/dashboard',
+                    '/procurement', '/procurement/dashboard', '/finance', '/finance/dashboard', '/stores',
+                    '/stores/dashboard', '/legal', '/legal/dashboard', '/audit', '/audit/dashboard',
+                    '/superadmin', '/superadmin/dashboard', '/manager', '/manager/dashboard', '/vendor',
+                    '/vendor/dashboard', '/admin'
+                ];
+                if (dashboardRoots.includes(currentPath)) {
+                    const isSignedOut = (
+                        sessionStorage.getItem('ps360_user_signed_out') === 'true' ||
+                        localStorage.getItem('ps360_user_signed_out') ||
+                        document.cookie.includes('ps360_user_signed_out=1')
+                    );
+                    if (isSignedOut) {
+                        window.location.replace('/login/?reason=signed_out');
+                        return;
+                    }
+                }
+            } catch (err) {}
+        }
+
         document.querySelectorAll('form[data-submitting="true"]').forEach(function (form) {
             delete form.dataset.submitting;
             const buttons = form.querySelectorAll('.btn-loading');
@@ -611,15 +741,129 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!onRoot) {
                 sessionStorage.setItem('ps_visited_subpage', 'true');
                 sessionStorage.setItem('ps_last_subpage_path', curPath);
+                sessionStorage.setItem('ps360_active_subpage', curPath);
             }
         } catch (e) {}
 
         let signoutTimerInterval = null;
+        let lastBackClickTime = 0;
+        let isInternalNavigation = false;
+
+        // Track internal page navigation to distinguish from exiting to browser homepage
+        function markInternalNav(target) {
+            const link = target && target.closest ? target.closest('a, button, [onclick], .nav-link, .sa-nav-link, tr[data-href], .card') : null;
+            if (link) {
+                isInternalNavigation = true;
+                try { sessionStorage.setItem('ps_is_internal_navigation', 'true'); } catch (err) {}
+                setTimeout(function () {
+                    isInternalNavigation = false;
+                    try { sessionStorage.removeItem('ps_is_internal_navigation'); } catch (err) {}
+                }, 60000);
+            }
+            const a = target && target.closest ? target.closest('a') : null;
+            if (a && a.href) {
+                try {
+                    const url = new URL(a.href, window.location.origin);
+                    const hrefAttr = a.getAttribute('href') || '';
+                    if (url.origin === window.location.origin && !hrefAttr.startsWith('#') && !hrefAttr.startsWith('javascript:')) {
+                        isInternalNavigation = true;
+                        try { sessionStorage.setItem('ps_is_internal_navigation', 'true'); } catch (err) {}
+                        if (!isDashboardRoot(url.pathname)) {
+                            sessionStorage.setItem('ps_visited_subpage', 'true');
+                            sessionStorage.setItem('ps360_active_subpage', url.pathname);
+                            sessionStorage.setItem('ps_last_subpage_path', url.pathname);
+                        }
+                        setTimeout(function () {
+                            isInternalNavigation = false;
+                            try { sessionStorage.removeItem('ps_is_internal_navigation'); } catch (err) {}
+                        }, 60000);
+                    }
+                } catch (err) {}
+            }
+        }
+
+        ['click', 'pointerdown', 'mousedown'].forEach(function (evtName) {
+            document.addEventListener(evtName, function (e) {
+                markInternalNav(e.target);
+            }, true);
+        });
+
+        document.addEventListener('submit', function () {
+            isInternalNavigation = true;
+            try { sessionStorage.setItem('ps_is_internal_navigation', 'true'); } catch (err) {}
+            setTimeout(function () {
+                isInternalNavigation = false;
+                try { sessionStorage.removeItem('ps_is_internal_navigation'); } catch (err) {}
+            }, 60000);
+        }, true);
+
+        document.addEventListener('htmx:configRequest', function () {
+            isInternalNavigation = true;
+            try { sessionStorage.setItem('ps_is_internal_navigation', 'true'); } catch (err) {}
+            setTimeout(function () {
+                isInternalNavigation = false;
+                try { sessionStorage.removeItem('ps_is_internal_navigation'); } catch (err) {}
+            }, 60000);
+        });
+
+        // When user backs out or exits from dashboard root to browser homepage (e.g. Chrome newtab), auto-signout
+        function handleDashboardExit() {
+            if (isInternalNavigation) return;
+            try {
+                if (sessionStorage.getItem('ps_visited_subpage') === 'true' ||
+                    sessionStorage.getItem('ps360_active_subpage') ||
+                    sessionStorage.getItem('ps_is_internal_navigation') === 'true') {
+                    return;
+                }
+            } catch (err) {}
+        }
+        window.addEventListener('pagehide', handleDashboardExit);
+        window.addEventListener('beforeunload', handleDashboardExit);
 
         function clearSignoutTimer() {
             if (signoutTimerInterval) {
                 clearInterval(signoutTimerInterval);
                 signoutTimerInterval = null;
+            }
+        }
+
+        function rearmDashboardGuard() {
+            if (!window.history || !window.history.pushState) return;
+            const currentPath = window.location.pathname;
+            if (!isDashboardRoot(currentPath)) return;
+            try {
+                window.history.pushState(
+                    { ps_portal: true, isPsGuard: true, isInitialEntry: true, rootPath: currentPath, ts: Date.now() },
+                    document.title,
+                    window.location.href
+                );
+            } catch (e) {}
+        }
+
+        function dismissSignoutModal(rearm) {
+            clearSignoutTimer();
+            const modalEl = document.getElementById('signout-confirm-modal');
+            if (modalEl) {
+                modalEl.removeAttribute('data-ps-active');
+                if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                    const modalInstance = bootstrap.Modal.getInstance(modalEl);
+                    if (modalInstance) {
+                        try { modalInstance.hide(); } catch (err) {}
+                    }
+                }
+                modalEl.classList.remove('show');
+                modalEl.style.display = 'none';
+                document.querySelectorAll('.modal-backdrop').forEach(function (bd) {
+                    bd.remove();
+                });
+                document.body.classList.remove('modal-open');
+                document.body.style.removeProperty('overflow');
+                document.body.style.removeProperty('padding-right');
+            }
+            lastBackClickTime = 0;
+            // Always re-arm dashboard guard when dismissed so subsequent back clicks will show modal again
+            if (rearm !== false) {
+                rearmDashboardGuard();
             }
         }
 
@@ -632,6 +876,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const modalEl = document.getElementById('signout-confirm-modal');
             if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
                 const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                modalEl.setAttribute('data-ps-active', 'true');
                 modal.show();
                 const card = modalEl.querySelector('.modal-content');
                 if (card) {
@@ -654,8 +899,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 signoutTimerInterval = setInterval(function () {
                     remainingMs -= stepMs;
                     if (remainingMs <= 0) {
-                        clearSignoutTimer();
-                        modal.hide();
+                        dismissSignoutModal(true);
                         return;
                     }
                     const sec = Math.ceil(remainingMs / 1000);
@@ -666,9 +910,17 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                 }, stepMs);
 
-                // Stop timer if closed by user clicking "Stay on Dashboard" or "Sign Out"
-                modalEl.removeEventListener('hidden.bs.modal', clearSignoutTimer);
-                modalEl.addEventListener('hidden.bs.modal', clearSignoutTimer, { once: true });
+                // Stop timer & rearm guard if closed by user clicking "Stay on Dashboard" or modal dismissed
+                modalEl.addEventListener('hidden.bs.modal', function () {
+                    dismissSignoutModal(true);
+                }, { once: true });
+
+                const stayBtn = document.getElementById('stay-signed-in-btn');
+                if (stayBtn) {
+                    stayBtn.onclick = function () {
+                        dismissSignoutModal(true);
+                    };
+                }
             } else if (window.PSConfirm) {
                 window.PSConfirm({
                     title: 'Sign Out Confirmation',
@@ -680,6 +932,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 }).then(function (ok) {
                     if (ok) {
                         window.location.replace('/logout/');
+                    } else {
+                        dismissSignoutModal(false);
                     }
                 });
             }
@@ -716,8 +970,26 @@ document.addEventListener('DOMContentLoaded', function () {
         // Re-arm when shown via browser navigation on dashboard root
         window.addEventListener('pageshow', function () {
             if (isDashboardRoot(window.location.pathname)) {
+                try {
+                    if (sessionStorage.getItem('ps360_user_signed_out') === 'true') {
+                        window.location.replace('/login/?reason=signed_out');
+                        return;
+                    }
+                } catch (e) {}
                 armDashboardGuard();
             }
+        });
+
+        // Ensure guard is actively re-armed on any genuine user gesture across the document
+        function ensureArmedOnGesture() {
+            if (isDashboardRoot(window.location.pathname)) {
+                if (!window.history.state || !window.history.state.isPsGuard) {
+                    armDashboardGuard();
+                }
+            }
+        }
+        ['click', 'keydown', 'touchstart'].forEach(function (evtName) {
+            window.addEventListener(evtName, ensureArmedOnGesture, { passive: true });
         });
 
         // Tab state tracking for in-page tabs
@@ -805,39 +1077,148 @@ document.addEventListener('DOMContentLoaded', function () {
                     return;
                 }
 
-                // Case 4: Back navigation while on a Dashboard Root
+                // Case 4: Back navigation returning to Dashboard Root from a subpage
+                // If the user stepped back onto the dashboard root at the guard barrier (isPsGuard: true),
+                // they have simply returned to the dashboard. Stay on dashboard and do NOT show modal!
+                if (currentlyOnRoot && e.state && e.state.isPsGuard) {
+                    sessionStorage.removeItem('ps360_user_signed_out');
+                    localStorage.removeItem('ps360_user_signed_out');
+                    document.cookie = "ps360_user_signed_out=; path=/; max-age=0";
+                    document.cookie = "ps360_just_logged_out=; path=/; max-age=0";
+                    return;
+                }
+
                 let cameFromSubpage = false;
                 try {
-                    if (sessionStorage.getItem('ps_visited_subpage') === 'true') {
+                    if (sessionStorage.getItem('ps_visited_subpage') === 'true' ||
+                        sessionStorage.getItem('ps360_active_subpage') ||
+                        sessionStorage.getItem('ps_last_subpage_path')) {
                         cameFromSubpage = true;
                         sessionStorage.removeItem('ps_visited_subpage');
+                        sessionStorage.removeItem('ps360_active_subpage');
+                        sessionStorage.removeItem('ps_last_subpage_path');
                     }
                 } catch (err) {}
 
                 if (cameFromSubpage) {
                     // Just arrived back onto the dashboard root from an internal subpage:
-                    // Allow seamless return to dashboard root and arm the barrier for subsequent back clicks.
+                    // Clean up any stale sign-out markers and re-arm the barrier for subsequent back clicks.
+                    sessionStorage.removeItem('ps360_user_signed_out');
+                    localStorage.removeItem('ps360_user_signed_out');
+                    document.cookie = "ps360_user_signed_out=; path=/; max-age=0";
+                    document.cookie = "ps360_just_logged_out=; path=/; max-age=0";
                     armDashboardGuard();
                     return;
                 }
 
-                // Case 5: User is on the Dashboard Root and clicks Back (or double clicks / clicks repeatedly)
-                // IMMEDIATELY re-push the guard barrier to lock browser history on the dashboard root!
-                // This neutralizes rapid double-clicks, triple-clicks, or post-timer clicks,
-                // ensuring the user stays safely locked on the dashboard and NEVER escapes to /login/!
-                try {
-                    window.history.pushState(
-                        { ps_portal: true, isPsGuard: true, isPsBase: true, isInitialEntry: true, rootPath: currentPath },
-                        document.title,
-                        window.location.href
-                    );
-                } catch (err) {}
+                // Case 5: User is on the Dashboard Root and clicks Back:
+                // Per requirement: Signout must ONLY happen if the user explicitly clicks "Sign Out" in the modal.
+                // NEVER auto-signout on back button click or rapid clicking.
+                const now = Date.now();
+                const timeDiff = now - lastBackClickTime;
+                lastBackClickTime = now;
+
+                const modalEl = document.getElementById('signout-confirm-modal');
+                const isModalOpen = modalEl && (
+                    modalEl.classList.contains('show') ||
+                    modalEl.style.display === 'block' ||
+                    modalEl.getAttribute('data-ps-active') === 'true'
+                );
+
+                rearmDashboardGuard();
+
+                if (modalEl) {
+                    modalEl.setAttribute('data-ps-active', 'true');
+                }
 
                 // Trigger the sign-out confirmation toggle modal
                 showSignoutModal();
                 return;
             });
         }
+    })();
+
+    // =========================================================================
+    // Universal Enterprise Sidebar Scroll State Preservation Controller
+    // Preserves exact sidebar scroll position across page refreshes and navigations
+    // Ensures clicked sidebar link and active route stay locked in view without jumping to top
+    // =========================================================================
+    (function initSidebarScrollPreservation() {
+        function getSidebarScrollContainer() {
+            const scrollable = document.querySelector(
+                '.sa-nav-scroll, aside nav.overflow-y-auto, [id$="Sidebar"] nav.overflow-y-auto, [id$="Nav"].overflow-y-auto, aside nav, [id$="Sidebar"] nav, aside .offcanvas-body'
+            );
+            if (scrollable) return scrollable;
+            const aside = document.querySelector('aside.sa-sidebar-desktop, aside.enterprise-sidebar, [id$="Sidebar"], aside');
+            if (aside) {
+                return aside.querySelector('.sa-nav-scroll, nav, .overflow-y-auto, .offcanvas-body') || aside;
+            }
+            return null;
+        }
+
+        function restoreSidebarScroll() {
+            const el = getSidebarScrollContainer();
+            if (!el) return;
+
+            let targetScroll = null;
+            try {
+                const saved = sessionStorage.getItem('ps_sidebar_scroll_pos');
+                if (saved !== null && saved !== '') {
+                    const parsed = parseInt(saved, 10);
+                    if (!isNaN(parsed) && parsed >= 0) {
+                        targetScroll = parsed;
+                    }
+                }
+            } catch (e) {}
+
+            const apply = function () {
+                if (targetScroll !== null && targetScroll > 0) {
+                    el.scrollTop = targetScroll;
+                } else if (targetScroll === null) {
+                    try {
+                        const activeLink = el.querySelector(
+                            'a.active, a.active-nav-item, .sa-nav-link.active, .vendor-navlink.active-nav-item, .approver-navlink.active-nav-item'
+                        );
+                        if (activeLink) {
+                            const elRect = el.getBoundingClientRect();
+                            const linkRect = activeLink.getBoundingClientRect();
+                            if (linkRect.top < elRect.top || linkRect.bottom > elRect.bottom) {
+                                activeLink.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+                            }
+                        }
+                    } catch (err) {}
+                }
+            };
+
+            apply();
+            requestAnimationFrame(apply);
+            setTimeout(apply, 30);
+            setTimeout(apply, 100);
+        }
+
+        restoreSidebarScroll();
+        window.addEventListener('pageshow', restoreSidebarScroll);
+
+        const sc = getSidebarScrollContainer();
+        if (sc) {
+            sc.addEventListener('scroll', function () {
+                try {
+                    sessionStorage.setItem('ps_sidebar_scroll_pos', String(sc.scrollTop));
+                } catch (e) {}
+            }, { passive: true });
+        }
+
+        document.addEventListener('click', function (e) {
+            const link = e.target.closest('aside a, [id$="Sidebar"] a, .sa-nav-link, .vendor-navlink, .approver-navlink, .manager-nav-link');
+            if (link) {
+                const container = getSidebarScrollContainer();
+                if (container && container.scrollTop >= 0) {
+                    try {
+                        sessionStorage.setItem('ps_sidebar_scroll_pos', String(container.scrollTop));
+                    } catch (err) {}
+                }
+            }
+        }, true);
     })();
 });
 

@@ -27,14 +27,19 @@ class NotificationSerializer(serializers.ModelSerializer):
             return ""
         val = value.strip()
         if "://" in val or not val.startswith("/"):
-            raise serializers.ValidationError("Target URL must be a relative internal URL path starting with '/'.")
+            raise serializers.ValidationError(
+                "Target URL must be a relative internal URL path starting with '/'."
+            )
         return val
 
     def validate(self, attrs):
         if self.instance and "recipient" in attrs:
             if attrs["recipient"] != self.instance.recipient:
-                raise serializers.ValidationError({"recipient": "Notification recipient cannot be changed once assigned."})
+                raise serializers.ValidationError(
+                    {"recipient": "Notification recipient cannot be changed once assigned."}
+                )
         return attrs
+
     recipient = serializers.PrimaryKeyRelatedField(
         queryset=Notification._meta.get_field("recipient").remote_field.model.objects.all(),
         required=False,
@@ -70,12 +75,24 @@ class NotificationSerializer(serializers.ModelSerializer):
     def get_read_at(self, obj):
         if not obj.is_read:
             return None
-        return obj.updated_at.isoformat()
+        return obj.created_at.isoformat()
+
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        if isinstance(ret.get("title"), str):
+            ret["title"] = ret["title"].replace("$", "₹")
+        if isinstance(ret.get("message"), str):
+            ret["message"] = ret["message"].replace("$", "₹")
+        return ret
 
     def to_internal_value(self, data):
         if not isinstance(data, dict):
             raise serializers.ValidationError(
-                {"non_field_errors": ["Invalid payload format. Expected a JSON object of key-value pairs, but received a list."]}
+                {
+                    "non_field_errors": [
+                        "Invalid payload format. Expected a JSON object of key-value pairs, but received a list."
+                    ]
+                }
             )
         allowed_fields = {
             "recipient",
@@ -127,12 +144,20 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        qs = scope_notifications_for_user(
-            self.queryset.filter(recipient=user), user
-        ).order_by("-created_at")
+        qs = scope_notifications_for_user(self.queryset.filter(recipient=user), user).order_by(
+            "-created_at"
+        )
 
         # Filter by read status
-        is_read_param = self.request.query_params.get("is_read", "").strip().lower()
+        is_read_param = (
+            (
+                self.request.query_params.get("is_read")
+                or self.request.query_params.get("read")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         if is_read_param in ["true", "1", "yes"]:
             qs = qs.filter(is_read=True)
         elif is_read_param in ["false", "0", "no"]:
@@ -171,17 +196,22 @@ class NotificationViewSet(viewsets.ModelViewSet):
         Returns live KPI counters for the user's notification inbox.
         """
         user = request.user
-        base_qs = scope_notifications_for_user(
-            Notification.objects.filter(recipient=user), user
-        )
+        base_qs = scope_notifications_for_user(Notification.objects.filter(recipient=user), user)
 
-        total_count = base_qs.count()
-        unread_count = base_qs.filter(is_read=False).count()
-        read_count = total_count - unread_count
-        high_priority_count = base_qs.filter(
-            notification_type__in=HIGH_PRIORITY_TYPES, is_read=False
-        ).count()
-        actionable_count = base_qs.exclude(target_url="").count()
+        agg = base_qs.aggregate(
+            total=Count("id"),
+            unread=Count("id", filter=Q(is_read=False)),
+            read=Count("id", filter=Q(is_read=True)),
+            high_priority=Count(
+                "id", filter=Q(notification_type__in=HIGH_PRIORITY_TYPES, is_read=False)
+            ),
+            actionable=Count("id", filter=~Q(target_url="")),
+        )
+        total_count = agg["total"] or 0
+        unread_count = agg["unread"] or 0
+        read_count = agg["read"] or 0
+        high_priority_count = agg["high_priority"] or 0
+        actionable_count = agg["actionable"] or 0
 
         type_counts = dict(base_qs.values_list("notification_type").annotate(c=Count("id")))
 
@@ -242,9 +272,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
         updated_count = scope_notifications_for_user(
             Notification.objects.filter(recipient=request.user, is_read=False),
             request.user,
-        ).update(
-            is_read=True, updated_at=timezone.now()
-        )
+        ).update(is_read=True, updated_at=timezone.now())
         return Response(
             {"message": f"Successfully marked {updated_count} notification(s) as read."},
             status=status.HTTP_200_OK,

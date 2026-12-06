@@ -21,6 +21,7 @@ from apps.receipts.services import (
     handoff_goods_to_stock_service,
     process_vendor_return_service,
     record_inspection_service,
+    validate_audit_reason_text,
 )
 
 
@@ -96,8 +97,13 @@ def receipts_list_view(request):
         )
         return redirect("vendor_dashboard")
 
-    if not request.user.is_superuser and role_code in [Role.REQUESTER, Role.DEPT_APPROVER, Role.LEGAL_MGR]:
+    if not request.user.is_superuser and role_code in [
+        Role.REQUESTER,
+        Role.DEPT_APPROVER,
+        Role.LEGAL_MGR,
+    ]:
         from django.core.exceptions import PermissionDenied
+
         raise PermissionDenied("Access to goods receipts is denied for your role.")
 
     search_query = request.GET.get("q", "").strip()
@@ -293,11 +299,20 @@ def _parse_single_inspection_line(request, line):
     elif not passed:
         qty_rejected = line.quantity_received
 
-    if qty_rejected > Decimal("0.00") and not rejection_reason:
-        return (
-            None,
-            f"Rejection reason is required when rejecting items for '{line.po_line.item_description}'.",
-        )
+    if qty_rejected > Decimal("0.00") or not passed:
+        raw_reason = rejection_reason or notes
+        if not raw_reason:
+            return (
+                None,
+                f"Rejection reason is required when rejecting items for '{line.po_line.item_description}'.",
+            )
+        try:
+            rejection_reason = validate_audit_reason_text(
+                raw_reason,
+                field_name=f"Rejection reason for '{line.po_line.item_description}'",
+            )
+        except ValidationError as ve:
+            return None, (ve.message if hasattr(ve, "message") else str(ve))
 
     item_data = {
         "receipt_line_id": line_id_str,
@@ -354,8 +369,23 @@ def receipt_inspect_view(request, grn_id):
         return redirect("receipt_detail", grn_id=grn.id)
 
     lines = grn.lines.all()
+    all_lines_inspected = lines.exists() and all(
+        hasattr(line, "inspection") and line.inspection is not None for line in lines
+    )
+    is_finalized = all_lines_inspected or grn.overall_inspection_status in [
+        "PASSED",
+        "FAILED",
+        "REJECTED",
+    ]
 
     if request.method == "POST":
+        if is_finalized:
+            messages.warning(
+                request,
+                f"Quality inspection for Goods Receipt {grn.grn_number} is already finalized and locked. Inspection records cannot be modified.",
+            )
+            return redirect("receipt_detail", grn_id=grn.id)
+
         inspection_items, validation_errors = _extract_inspection_form_data(request, lines)
 
         if validation_errors:
@@ -364,7 +394,7 @@ def receipt_inspect_view(request, grn_id):
             return render(
                 request,
                 "receipts/receipt_inspect.html",
-                {"grn": grn, "po": grn.po, "lines": lines},
+                {"grn": grn, "po": grn.po, "lines": lines, "is_finalized": is_finalized},
             )
 
         if not inspection_items:
@@ -372,7 +402,7 @@ def receipt_inspect_view(request, grn_id):
             return render(
                 request,
                 "receipts/receipt_inspect.html",
-                {"grn": grn, "po": grn.po, "lines": lines},
+                {"grn": grn, "po": grn.po, "lines": lines, "is_finalized": is_finalized},
             )
 
         try:
@@ -392,20 +422,20 @@ def receipt_inspect_view(request, grn_id):
             return render(
                 request,
                 "receipts/receipt_inspect.html",
-                {"grn": grn, "po": grn.po, "lines": lines},
+                {"grn": grn, "po": grn.po, "lines": lines, "is_finalized": is_finalized},
             )
         except Exception as e:
             messages.error(request, f"Error recording inspection: {str(e)}")
             return render(
                 request,
                 "receipts/receipt_inspect.html",
-                {"grn": grn, "po": grn.po, "lines": lines},
+                {"grn": grn, "po": grn.po, "lines": lines, "is_finalized": is_finalized},
             )
 
     return render(
         request,
         "receipts/receipt_inspect.html",
-        {"grn": grn, "po": grn.po, "lines": lines},
+        {"grn": grn, "po": grn.po, "lines": lines, "is_finalized": is_finalized},
     )
 
 
@@ -996,6 +1026,7 @@ def receipt_line_correct_view(request, line_id):
         notes = request.POST.get("notes", "").strip()
 
         try:
+            clean_reason = validate_audit_reason_text(reason, field_name="Correction reason")
             new_qty_recv = Decimal(new_qty_recv_raw)
             new_qty_acc = Decimal(new_qty_acc_raw) if new_qty_acc_raw else None
             correct_receipt_line_quantity_service(
@@ -1003,7 +1034,7 @@ def receipt_line_correct_view(request, line_id):
                 corrected_by=request.user,
                 new_quantity_received=new_qty_recv,
                 new_quantity_accepted=new_qty_acc,
-                reason=reason,
+                reason=clean_reason,
                 correction_notes=notes,
             )
             messages.success(
@@ -1038,9 +1069,9 @@ def get_stores_dashboard_data(user=None):
     org_po_q = None
     org_po_join = None
     if scoped_org:
-        org_po_q = Q(
-            po__cost_center__department__organization=scoped_org
-        ) | Q(po__requisition__department__organization=scoped_org)
+        org_po_q = Q(po__cost_center__department__organization=scoped_org) | Q(
+            po__requisition__department__organization=scoped_org
+        )
         org_po_join = Q(cost_center__department__organization=scoped_org) | Q(
             requisition__department__organization=scoped_org
         )
@@ -1056,8 +1087,7 @@ def get_stores_dashboard_data(user=None):
             "lines__inspection",
             "lines__rejections",
             "lines__stock_handoff",
-        )
-        .order_by("-received_date")
+        ).order_by("-received_date")
     )
     total_grns = len(all_grns)
 
@@ -1077,7 +1107,9 @@ def get_stores_dashboard_data(user=None):
             PurchaseOrder.STATUS_PARTIAL_RECEIPT,
         ]
     )
-    partially_received_qs = PurchaseOrder.objects.filter(status=PurchaseOrder.STATUS_PARTIAL_RECEIPT)
+    partially_received_qs = PurchaseOrder.objects.filter(
+        status=PurchaseOrder.STATUS_PARTIAL_RECEIPT
+    )
     completed_qs = PurchaseOrder.objects.filter(status=PurchaseOrder.STATUS_COMPLETED)
     if scoped_org:
         org_po_join = Q(cost_center__department__organization=scoped_org) | Q(
@@ -1122,13 +1154,10 @@ def get_stores_dashboard_data(user=None):
         1 for g in eligible_handoff_grns if g.stock_handoff_status == "HANDED_OFF"
     )
 
-    quantity_corrections_qs = (
-        AuditLog.objects.filter(
-            target_model="ReceiptLine",
-            action=AuditLog.ACTION_UPDATE,
-        )
-        .filter(new_state__action="QUANTITY_CORRECTION")
-    )
+    quantity_corrections_qs = AuditLog.objects.filter(
+        target_model="ReceiptLine",
+        action=AuditLog.ACTION_UPDATE,
+    ).filter(new_state__action="QUANTITY_CORRECTION")
     if scoped_org:
         quantity_corrections_qs = quantity_corrections_qs.filter(
             Q(actor__organization=scoped_org) | Q(actor__department__organization=scoped_org)
@@ -1203,8 +1232,7 @@ def get_stores_dashboard_data(user=None):
             | Q(receipt__po__requisition__department__organization=scoped_org)
         )
     pending_rejections_items = list(
-        pending_rejections_qs
-        .select_related(
+        pending_rejections_qs.select_related(
             "receipt__po__vendor",
             "receipt__received_by",
             "po_line",
@@ -1466,4 +1494,3 @@ def receipt_send_notification_view(request, grn_id):
         f"and Vendor ({grn.po.vendor.legal_name}). This action is now locked.",
     )
     return redirect("receipt_detail", grn_id=grn.id)
-

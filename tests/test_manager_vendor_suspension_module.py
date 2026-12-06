@@ -11,9 +11,7 @@ from apps.vendors.models import Vendor, VendorCategory, VendorRiskRecord
 def suspension_fixtures(db):
     org = Organization.objects.create(name="Enterprise Global", code="ENT-GLB")
     dept = Department.objects.create(organization=org, name="Procurement Ops", code="PROC-OPS")
-    CostCenter.objects.create(
-        department=dept, name="Procurement Ops Cost Center", code="CC-PROC"
-    )
+    CostCenter.objects.create(department=dept, name="Procurement Ops Cost Center", code="CC-PROC")
 
     manager_role, _ = Role.objects.get_or_create(
         code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
@@ -142,7 +140,7 @@ def test_manager_unified_vendor_risk_view_tabs(client, suspension_fixtures):
     assert "tab-directory" in html
     assert "tab-suspension" in html
     assert "tab-audit" in html
-    assert "Governance Action Formulation" in html
+    assert "Authoritative Governance Action Execution Desk" in html
     assert "Comprehensive Governance Audit Ledger" in html
 
 
@@ -168,8 +166,8 @@ def test_manager_dashboard_view_no_modals_and_has_suspension_desk_link(client, s
     # Assert direct link to unified suspension module exists
     assert "/manager/vendor-risk/?tab=suspension" in html
 
-    # Assert high-risk border styling pattern exists in script
-    assert "border-start border-4 border-danger" in html
+    # Assert supplier governance watchlist table container is rendered
+    assert "dashWatchlistBody" in html
 
 
 def test_governance_action_suspend_and_reinstate_api(client, suspension_fixtures):

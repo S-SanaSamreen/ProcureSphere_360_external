@@ -27,8 +27,12 @@ def setup_approver_env(db):
         is_closed=False,
     )
 
-    approver_role, _ = Role.objects.get_or_create(code=Role.DEPT_APPROVER, defaults={"name": "Department Approver"})
-    requester_role, _ = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})
+    approver_role, _ = Role.objects.get_or_create(
+        code=Role.DEPT_APPROVER, defaults={"name": "Department Approver"}
+    )
+    requester_role, _ = Role.objects.get_or_create(
+        code=Role.REQUESTER, defaults={"name": "Requester"}
+    )
 
     approver_user = User.objects.create_user(
         email="approver_test@hpe.com",
@@ -619,11 +623,30 @@ def test_non_actionable_pr_policy_does_not_hide_dept_approver_controls(client, s
     assert 'name="action" value="REJECTED"' in inbox_html
 
     # Verify #approvalActionDecision card does NOT contain duplicate Approve/Reject form buttons below Decision Comments
-    card_segment = detail_html.split('id="approvalActionDecision"', 1)[1].split("Approval History", 1)[0]
+    card_segment = detail_html.split('id="approvalActionDecision"', 1)[1].split(
+        "Approval History", 1
+    )[0]
     assert 'id="decisionCommentsSidebar"' in card_segment
     assert "<button" not in card_segment
     assert "/approve/" not in card_segment
     assert "/reject/" not in card_segment
+
+    # Now approver submits approval
+    approve_resp = client.post(
+        f"/requisitions/{pr.id}/approve/",
+        {"comments": "Looks good from dept"},
+    )
+    assert approve_resp.status_code in (302, 200)
+
+    # After approving, detail view must NOT show Approve or Reject buttons again to this approver
+    detail_after = client.get(f"/requisitions/{pr.id}/")
+    assert detail_after.context["can_approve"] is False
+    assert detail_after.context["can_reject"] is False
+    assert detail_after.context["user_has_approved"] is True
+    content_after = detail_after.content.decode("utf-8")
+    assert "Approve PR" not in content_after
+    assert "Reject PR" not in content_after
+    assert "You Approved Step 1" in content_after
 
 
 @pytest.mark.django_db
@@ -644,7 +667,9 @@ def test_department_prs_uses_approver_prefixed_url(client, setup_approver_env):
 
 
 @pytest.mark.django_db
-def test_approver_sees_and_approves_prs_from_departments_without_own_approver(client, setup_approver_env):
+def test_approver_sees_and_approves_prs_from_departments_without_own_approver(
+    client, setup_approver_env
+):
     """
     When an organization has departments without dedicated approvers, the organization's
     active department approvers must see those PRs in their pending queue, inbox, and list,
@@ -749,5 +774,149 @@ def test_approver_sees_and_approves_prs_from_departments_without_own_approver(cl
     assert pr2.status == PurchaseRequisition.STATUS_APPROVED
 
 
+@pytest.mark.django_db
+def test_notification_symbol_not_red_when_zero_unread_notifications_even_with_pending_approvals(
+    client, setup_approver_env
+):
+    """
+    Verifies that the global navbar notification bell does not display a red badge
+    for pending approvals when unread notifications are 0. Marking all notifications
+    as read clears any red badge on the notification bell.
+    """
+    from apps.notifications.models import Notification
+
+    env = setup_approver_env
+    approver = env["approver"]
+    client.force_login(approver)
+
+    # 1. Create a notification and mark it unread
+    notif = Notification.objects.create(
+        recipient=approver,
+        title="Test Pending Requisition Review",
+        message="You have a new requisition awaiting review.",
+        notification_type=Notification.TYPE_APPROVAL_REQUIRED,
+        is_read=False,
+    )
+
+    # Dashboard should show notification badge
+    dash_resp = client.get("/approver/")
+    assert dash_resp.status_code == 200
+    dash_html = dash_resp.content.decode("utf-8")
+    bell_part_unread = dash_html[
+        dash_html.find('title="Notifications"') : dash_html.find('title="Notifications"') + 500
+    ]
+    assert "bg-danger" in bell_part_unread
+
+    # 2. Mark all notifications as read via the endpoint
+    mark_resp = client.post("/notifications/mark-all-read/", follow=True)
+    assert mark_resp.status_code == 200
+    assert Notification.objects.filter(recipient=approver, is_read=False).count() == 0
+
+    # 3. Return to approver dashboard: with 0 unread notifications,
+    # the notification bell MUST NOT display a red badge, even though pending PRs exist.
+    dash_resp2 = client.get("/approver/")
+    assert dash_resp2.status_code == 200
+    dash2_html = dash_resp2.content.decode("utf-8")
+    assert 'title="Notifications"' in dash2_html
+    bell_part_read = dash2_html[
+        dash2_html.find('title="Notifications"') : dash2_html.find('title="Notifications"') + 500
+    ]
+    assert "bg-danger" not in bell_part_read
 
 
+@pytest.mark.django_db
+def test_view_overrun_prs_shows_only_budget_overrun_requisitions(client, setup_approver_env):
+    """
+    Clicking 'View Overrun PRs' on the Department Approver dashboard:
+    1. Points to /approvals/inbox/?status=BUDGET_REVIEW.
+    2. Filters the Approvals Queue to show ONLY budget overrun PRs.
+    3. Excludes normal/within-budget pending requisitions.
+    """
+    env = setup_approver_env
+    today = timezone.now().date()
+
+    # Budget has only 100 available
+    Budget.objects.create(
+        cost_center=env["cc"],
+        fiscal_period=env["fp"],
+        allocated_amount=Decimal("100.00"),
+        reserved_amount=Decimal("0.00"),
+        committed_amount=Decimal("0.00"),
+        actual_amount=Decimal("0.00"),
+    )
+
+    # Normal PR within budget (amount = 50 <= available 100)
+    normal_pr = PurchaseRequisition.objects.create(
+        requester=env["requester"],
+        department=env["dept"],
+        cost_center=env["cc"],
+        title="Normal Office Supplies",
+        status=PurchaseRequisition.STATUS_MANAGER_REVIEW,
+        pr_number="PR-NORMAL-001",
+        total_amount=Decimal("50.00"),
+        requested_delivery_date=today,
+    )
+
+    # Overrun PR that exceeds budget (amount = 500 > available 100)
+    overrun_pr = PurchaseRequisition.objects.create(
+        requester=env["requester"],
+        department=env["dept"],
+        cost_center=env["cc"],
+        title="High Value Server Cluster",
+        status=PurchaseRequisition.STATUS_MANAGER_REVIEW,
+        pr_number="PR-OVERRUN-001",
+        total_amount=Decimal("500.00"),
+        requested_delivery_date=today,
+    )
+
+    # Another explicit STATUS_BUDGET_REVIEW PR
+    budget_review_pr = PurchaseRequisition.objects.create(
+        requester=env["requester"],
+        department=env["dept"],
+        cost_center=env["cc"],
+        title="Exception Budget Hardware",
+        status=PurchaseRequisition.STATUS_BUDGET_REVIEW,
+        pr_number="PR-BUDGET-EXC-002",
+        total_amount=Decimal("150.00"),
+        requested_delivery_date=today,
+    )
+
+    client.force_login(env["approver"])
+
+    # 1. Department approver dashboard shows "View Overrun PRs" linking to /approvals/inbox/?status=BUDGET_REVIEW
+    dash_resp = client.get("/approver/")
+    assert dash_resp.status_code == 200
+    dash_html = dash_resp.content.decode("utf-8")
+    assert 'href="/approvals/inbox/?status=BUDGET_REVIEW"' in dash_html
+    assert "View Overrun PRs" in dash_html
+
+    # 2. General inbox without filter displays all pending PRs
+    inbox_all = client.get("/approvals/inbox/?status=PENDING")
+    assert inbox_all.status_code == 200
+    all_html = inbox_all.content.decode("utf-8")
+    assert "PR-NORMAL-001" in all_html
+    assert "PR-OVERRUN-001" in all_html
+    assert "PR-BUDGET-EXC-002" in all_html
+
+    # 3. Clicking "View Overrun PRs" (/approvals/inbox/?status=BUDGET_REVIEW)
+    # MUST show ONLY the overrun and budget review PRs, excluding the normal PR!
+    inbox_overrun = client.get("/approvals/inbox/?status=BUDGET_REVIEW")
+    assert inbox_overrun.status_code == 200
+    overrun_html = inbox_overrun.content.decode("utf-8")
+
+    assert inbox_overrun.context["status_filter"] == "BUDGET_REVIEW"
+    assert '<option value="BUDGET_REVIEW" selected>Budget Review</option>' in overrun_html
+
+    # Only overrun and budget review PRs present
+    assert "PR-OVERRUN-001" in overrun_html
+    assert "PR-BUDGET-EXC-002" in overrun_html
+    # Normal PR MUST NOT be present
+    assert "PR-NORMAL-001" not in overrun_html
+
+    # 4. Same behavior with ?overrun=1
+    inbox_overrun_param = client.get("/approvals/inbox/?overrun=1")
+    assert inbox_overrun_param.status_code == 200
+    param_html = inbox_overrun_param.content.decode("utf-8")
+    assert "PR-OVERRUN-001" in param_html
+    assert "PR-BUDGET-EXC-002" in param_html
+    assert "PR-NORMAL-001" not in param_html

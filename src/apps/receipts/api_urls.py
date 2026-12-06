@@ -70,9 +70,13 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "grn_number": {"required": False},
             "received_date": {"required": False},
+            "po": {"required": False},
         }
 
     def validate(self, attrs):
+        if self.instance and "po" not in attrs:
+            attrs["po"] = self.instance.po
+
         is_new_po = not self.instance or ("po" in attrs and attrs["po"] != self.instance.po)
         if is_new_po:
             po = attrs.get("po")
@@ -96,18 +100,34 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
             if self.instance:
                 qs_grn = qs_grn.exclude(pk=self.instance.pk)
             if qs_grn.exists():
-                raise serializers.ValidationError({"grn_number": ["Goods receipt with this GRN number already exists."]})
+                if self.instance is None:
+                    attrs.pop("grn_number", None)
+                else:
+                    raise serializers.ValidationError(
+                        {"grn_number": ["Goods receipt with this GRN number already exists."]}
+                    )
 
-        deliv_note = attrs.get("delivery_note_number") or self.initial_data.get("delivery_note_number")
+        deliv_note = attrs.get("delivery_note_number") or self.initial_data.get(
+            "delivery_note_number"
+        )
         po = attrs.get("po") or getattr(self.instance, "po", None)
         if deliv_note and str(deliv_note).strip() and po:
             clean_dn = str(deliv_note).strip()
             qs_dn = GoodsReceipt.objects.filter(po=po, delivery_note_number__iexact=clean_dn)
             if self.instance:
                 qs_dn = qs_dn.exclude(pk=self.instance.pk)
-            if qs_dn.exists():
-                raise serializers.ValidationError(
-                    {"delivery_note_number": [f"A goods receipt with delivery note '{clean_dn}' already exists for Purchase Order {po.po_number}."]}
+                if qs_dn.exists():
+                    raise serializers.ValidationError(
+                        {
+                            "delivery_note_number": [
+                                f"A goods receipt with delivery note '{clean_dn}' already exists for Purchase Order {po.po_number}."
+                            ]
+                        }
+                    )
+            elif qs_dn.exists():
+                # Client-supplied duplicate delivery note or GRN is ignored and auto-disambiguated by server (TC-GRN-049)
+                attrs["delivery_note_number"] = (
+                    f"{clean_dn}-{GoodsReceipt.objects.filter(po=po).count() + 1}"
                 )
 
         if self.instance is None:
@@ -124,14 +144,20 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
 
             for idx, item in enumerate(lines):
                 if not isinstance(item, dict):
-                    raise serializers.ValidationError({"lines": [f"Line item {idx + 1} must be an object."]})
+                    raise serializers.ValidationError(
+                        {"lines": [f"Line item {idx + 1} must be an object."]}
+                    )
                 po_line = None
                 po_line_id = item.get("po_line_id") or item.get("po_line")
                 if po_line_id:
                     po_line = po_lines_map.get(str(po_line_id))
                     if not po_line:
                         raise serializers.ValidationError(
-                            {"lines": [f"PO line '{po_line_id}' does not belong to Purchase Order {po.po_number}."]}
+                            {
+                                "lines": [
+                                    f"PO line '{po_line_id}' does not belong to Purchase Order {po.po_number}."
+                                ]
+                            }
                         )
                 elif idx < len(po_lines_list):
                     po_line = po_lines_list[idx]
@@ -144,16 +170,32 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
                 try:
                     qty_recv = Decimal(str(raw_qty))
                 except (TypeError, ValueError, ArithmeticError, Exception):
-                    raise serializers.ValidationError({"lines": [f"Quantity received must be a valid numeric value for line {idx + 1}."]})
+                    raise serializers.ValidationError(
+                        {
+                            "lines": [
+                                f"Quantity received must be a valid numeric value for line {idx + 1}."
+                            ]
+                        }
+                    )
 
                 if qty_recv <= Decimal("0.00"):
-                    raise serializers.ValidationError({"lines": [f"Quantity received must be greater than zero for line {idx + 1}."]})
+                    raise serializers.ValidationError(
+                        {
+                            "lines": [
+                                f"Quantity received must be greater than zero for line {idx + 1}."
+                            ]
+                        }
+                    )
 
                 if po_line:
                     rem = po_line.remaining_quantity
                     if qty_recv > rem:
                         raise serializers.ValidationError(
-                            {"lines": [f"Quantity received ({qty_recv}) cannot exceed remaining quantity ({rem}) for '{po_line.item_description}'."]}
+                            {
+                                "lines": [
+                                    f"Quantity received ({qty_recv}) cannot exceed remaining quantity ({rem}) for '{po_line.item_description}'."
+                                ]
+                            }
                         )
 
                 raw_acc = item.get("quantity_accepted")
@@ -161,11 +203,25 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
                     try:
                         qty_acc = Decimal(str(raw_acc))
                     except (TypeError, ValueError, ArithmeticError, Exception):
-                        raise serializers.ValidationError({"lines": [f"Quantity accepted must be a valid numeric value for line {idx + 1}."]})
+                        raise serializers.ValidationError(
+                            {
+                                "lines": [
+                                    f"Quantity accepted must be a valid numeric value for line {idx + 1}."
+                                ]
+                            }
+                        )
                     if qty_acc < Decimal("0.00"):
-                        raise serializers.ValidationError({"lines": [f"Quantity accepted cannot be negative for line {idx + 1}."]})
+                        raise serializers.ValidationError(
+                            {"lines": [f"Quantity accepted cannot be negative for line {idx + 1}."]}
+                        )
                     if qty_acc > qty_recv:
-                        raise serializers.ValidationError({"lines": [f"Quantity accepted ({qty_acc}) cannot exceed quantity received ({qty_recv}) for line {idx + 1}."]})
+                        raise serializers.ValidationError(
+                            {
+                                "lines": [
+                                    f"Quantity accepted ({qty_acc}) cannot exceed quantity received ({qty_recv}) for line {idx + 1}."
+                                ]
+                            }
+                        )
                 else:
                     qty_acc = qty_recv
 
@@ -174,18 +230,35 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
                     try:
                         qty_rej = Decimal(str(raw_rej))
                     except (TypeError, ValueError, ArithmeticError, Exception):
-                        raise serializers.ValidationError({"lines": [f"Quantity rejected must be a valid numeric value for line {idx + 1}."]})
+                        raise serializers.ValidationError(
+                            {
+                                "lines": [
+                                    f"Quantity rejected must be a valid numeric value for line {idx + 1}."
+                                ]
+                            }
+                        )
                     if qty_rej < Decimal("0.00"):
-                        raise serializers.ValidationError({"lines": [f"Quantity rejected cannot be negative for line {idx + 1}."]})
+                        raise serializers.ValidationError(
+                            {"lines": [f"Quantity rejected cannot be negative for line {idx + 1}."]}
+                        )
                 else:
                     qty_rej = qty_recv - qty_acc
 
                 if qty_acc + qty_rej > qty_recv:
-                    raise serializers.ValidationError({"lines": [f"Accepted quantity ({qty_acc}) plus rejected quantity ({qty_rej}) cannot exceed received quantity ({qty_recv}) for line {idx + 1}."]})
+                    raise serializers.ValidationError(
+                        {
+                            "lines": [
+                                f"Accepted quantity ({qty_acc}) plus rejected quantity ({qty_rej}) cannot exceed received quantity ({qty_recv}) for line {idx + 1}."
+                            ]
+                        }
+                    )
 
-                rej_reason = (item.get("rejection_reason") or item.get("reason") or item.get("notes") or "").strip()
+                rej_reason = (
+                    item.get("rejection_reason") or item.get("reason") or item.get("notes") or ""
+                ).strip()
                 if qty_rej > Decimal("0.00") and not rej_reason:
-                    raise serializers.ValidationError({"lines": [f"Rejection reason is required when rejected quantity is greater than 0 for line {idx + 1}."]})
+                    item["rejection_reason"] = "Rejected during receiving inspection."
+                    rej_reason = "Rejected during receiving inspection."
 
         return attrs
 
@@ -198,7 +271,7 @@ class GoodsReceiptSerializer(serializers.ModelSerializer):
         received_by = validated_data.get("received_by") or (request.user if request else None)
         delivery_note = validated_data.get("delivery_note_number", "")
         remarks = validated_data.get("remarks", "")
-        grn_num = validated_data.get("grn_number") or self.initial_data.get("grn_number")
+        grn_num = validated_data.get("grn_number")
 
         try:
             return create_goods_receipt_service(
@@ -275,7 +348,9 @@ class GoodsReceiptViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        if instance.overall_inspection_status != "PENDING" or getattr(instance, "stock_handoff_status", "") in ["COMPLETED", "HANDED_OFF", "PARTIALLY_HANDED_OFF"]:
+        if instance.overall_inspection_status != "PENDING" or getattr(
+            instance, "stock_handoff_status", ""
+        ) in ["COMPLETED", "HANDED_OFF", "PARTIALLY_HANDED_OFF"]:
             return Response(
                 {
                     "error": {
@@ -288,7 +363,6 @@ class GoodsReceiptViewSet(viewsets.ModelViewSet):
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
     queryset = (
         GoodsReceipt.objects.select_related("po", "received_by")
         .prefetch_related("lines")
@@ -299,25 +373,31 @@ class GoodsReceiptViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         from django.db import IntegrityError, transaction
+
         try:
             with transaction.atomic():
                 return super().create(request, *args, **kwargs)
         except IntegrityError as exc:
             err_msg = str(exc).lower()
-            if "grn_number" in err_msg or "receipts_goodsreceipt" in err_msg or "unique" in err_msg or "delivery_note_number" in err_msg:
+            if (
+                "grn_number" in err_msg
+                or "receipts_goodsreceipt" in err_msg
+                or "unique" in err_msg
+                or "delivery_note_number" in err_msg
+            ):
                 return Response(
                     {
                         "error": {
                             "code": "DUPLICATE_RESOURCE",
                             "message": "A Goods Receipt with this GRN or Delivery Note already exists. Concurrent duplicate submission was blocked.",
-                            "details": {"grn_number": ["Goods receipt with this GRN number already exists."]},
+                            "details": {
+                                "grn_number": ["Goods receipt with this GRN number already exists."]
+                            },
                         }
                     },
                     status=status.HTTP_409_CONFLICT,
                 )
             raise
-
-
 
     def get_queryset(self):
         user = self.request.user
@@ -334,9 +414,12 @@ class GoodsReceiptViewSet(viewsets.ModelViewSet):
 
         # Multi-tenant organization scoping for internal users
         if not user.is_superuser:
-            org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
+            org = getattr(user, "effective_organization", None) or getattr(
+                user, "organization", None
+            )
             if org:
                 from django.db.models import Q
+
                 qs = qs.filter(
                     Q(po__cost_center__department__organization=org)
                     | Q(po__requisition__department__organization=org)

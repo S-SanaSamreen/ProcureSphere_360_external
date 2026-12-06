@@ -1,4 +1,5 @@
 from decimal import Decimal
+
 import pytest
 from django.utils import timezone
 from rest_framework import status
@@ -22,21 +23,39 @@ def defect_test_data(db):
     cost_center = CostCenter.objects.create(name="Remediation CC", code="REM-CC", department=dept)
 
     # Roles
-    role_admin, _ = Role.objects.get_or_create(code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"})
+    role_admin, _ = Role.objects.get_or_create(
+        code=Role.SUPER_ADMIN, defaults={"name": "Super Admin"}
+    )
     role_req, _ = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})
-    role_dept_app, _ = Role.objects.get_or_create(code=Role.DEPT_APPROVER, defaults={"name": "Dept Approver"})
+    role_dept_app, _ = Role.objects.get_or_create(
+        code=Role.DEPT_APPROVER, defaults={"name": "Dept Approver"}
+    )
     role_fin, _ = Role.objects.get_or_create(code=Role.FINANCE_AP, defaults={"name": "Finance AP"})
-    role_proc_exec, _ = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})
-    role_proc_mgr, _ = Role.objects.get_or_create(code=Role.PROC_MGR, defaults={"name": "Procurement Manager"})
+    role_proc_exec, _ = Role.objects.get_or_create(
+        code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+    )
+    role_proc_mgr, _ = Role.objects.get_or_create(
+        code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
+    )
     role_auditor, _ = Role.objects.get_or_create(code=Role.AUDITOR, defaults={"name": "Auditor"})
-    role_vendor, _ = Role.objects.get_or_create(code=Role.VENDOR_USER, defaults={"name": "Vendor User"})
+    role_vendor, _ = Role.objects.get_or_create(
+        code=Role.VENDOR_USER, defaults={"name": "Vendor User"}
+    )
 
     # Users
     admin_user = User.objects.create_user(
-        email="admin.rem@test.com", password="Password123!", role=role_admin, is_staff=True, is_superuser=True
+        email="admin.rem@test.com",
+        password="Password123!",
+        role=role_admin,
+        is_staff=True,
+        is_superuser=True,
     )
     requester = User.objects.create_user(
-        email="requester.rem@test.com", password="Password123!", role=role_req, department=dept, cost_center=cost_center
+        email="requester.rem@test.com",
+        password="Password123!",
+        role=role_req,
+        department=dept,
+        cost_center=cost_center,
     )
     dept_approver = User.objects.create_user(
         email="approver.rem@test.com", password="Password123!", role=role_dept_app, department=dept
@@ -79,7 +98,10 @@ def defect_test_data(db):
     )
 
     vendor_user = User.objects.create_user(
-        email="vendor.apex@test.com", password="Password123!", role=role_vendor, vendor=vendor_active
+        email="vendor.apex@test.com",
+        password="Password123!",
+        role=role_vendor,
+        vendor=vendor_active,
     )
     other_vendor = Vendor.objects.create(
         vendor_number="VND-REM-04",
@@ -89,7 +111,10 @@ def defect_test_data(db):
         status=Vendor.STATUS_ACTIVE,
     )
     other_vendor_user = User.objects.create_user(
-        email="other.vendor@test.com", password="Password123!", role=role_vendor, vendor=other_vendor
+        email="other.vendor@test.com",
+        password="Password123!",
+        role=role_vendor,
+        vendor=other_vendor,
     )
 
     return {
@@ -191,7 +216,9 @@ def test_def_007_approver_authorization_on_approval_actions(defect_test_data):
 
     client = APIClient()
     client.force_authenticate(user=defect_test_data["requester"])
-    res = client.post(f"/api/v1/approvals/actions/{action.id}/reject/", {"comments": "Requester self-rejecting"})
+    res = client.post(
+        f"/api/v1/approvals/actions/{action.id}/reject/", {"comments": "Requester self-rejecting"}
+    )
     assert res.status_code == status.HTTP_403_FORBIDDEN
 
 
@@ -547,6 +574,7 @@ def test_def_051_unhandled_exception_returns_json():
     DEF-051: Unhandled exceptions return standardized JSON error rather than HTML debug page.
     """
     from apps.core.exceptions import custom_exception_handler
+
     exc = Exception("Simulated unhandled system crash")
     response = custom_exception_handler(exc, {})
     assert response is not None
@@ -556,4 +584,3 @@ def test_def_051_unhandled_exception_returns_json():
         "Simulated unhandled system crash" in response.data["error"]["details"]
         or "An unexpected error occurred" in response.data["error"]["details"]
     )
-

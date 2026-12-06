@@ -27,6 +27,21 @@ def notify_users(*, users, notification_type: str, title: str, message: str, tar
 
 def notify_vendor_users(*, vendor, notification_type: str, title: str, message: str, target_url=""):
     """Notifies every portal user linked to the given vendor."""
+    from apps.vendors.models import Vendor
+
+    if (
+        vendor
+        and getattr(vendor, "status", None) == Vendor.STATUS_SUSPENDED
+        and notification_type
+        in (
+            Notification.TYPE_RFQ_INVITATION,
+            Notification.TYPE_PO_ISSUED,
+            Notification.TYPE_PO_AMENDMENT,
+            Notification.TYPE_BID_DEADLINE,
+        )
+    ):
+        return []
+
     users = User.objects.filter(vendor=vendor, is_active=True)
     return notify_users(
         users=users,
@@ -38,7 +53,13 @@ def notify_vendor_users(*, vendor, notification_type: str, title: str, message: 
 
 
 def notify_role_users(
-    *, role_codes, notification_type: str, title: str, message: str, target_url="", organization=None
+    *,
+    role_codes,
+    notification_type: str,
+    title: str,
+    message: str,
+    target_url="",
+    organization=None,
 ):
     """Notifies every active user holding one of the given role codes, scoped to organization if provided."""
     from django.db.models import Q
@@ -132,7 +153,7 @@ def scan_overdue_approvals_and_escalate_service(
             recipients = proc_managers
             title = f"ESCALATION: PR {pr.pr_number} Approval Overdue (> {escalation_hours}h)"
             message = (
-                f"Requisition {pr.pr_number} ({pr.title}, ${pr.total_amount:,.2f}) for Department "
+                f"Requisition {pr.pr_number} ({pr.title}, ₹{pr.total_amount:,.2f}) for Department "
                 f"'{pr.department.name if pr.department else 'N/A'}' has been pending approval since "
                 f"{pr.updated_at.strftime('%Y-%m-%d %H:%M')}. Management escalation invoked."
             )
@@ -158,7 +179,11 @@ def scan_overdue_approvals_and_escalate_service(
                 target_model="PurchaseRequisition",
                 target_object_id=str(pr.id),
                 previous_state={"status": pr.status, "escalated": False},
-                new_state={"status": pr.status, "escalated": True, "escalation_hours": escalation_hours},
+                new_state={
+                    "status": pr.status,
+                    "escalated": True,
+                    "escalation_hours": escalation_hours,
+                },
             )
         else:
             # Send reminder to current step approvers
@@ -181,16 +206,20 @@ def scan_overdue_approvals_and_escalate_service(
                     if step["effective_approver"]:
                         approvers = [step["effective_approver"]]
                     else:
-                        role_approvers = User.objects.filter(role=step["approver_role"], is_active=True)
+                        role_approvers = User.objects.filter(
+                            role=step["approver_role"], is_active=True
+                        )
                         if step["approver_role"].code == Role.DEPT_APPROVER and pr.department:
                             dept_apps = role_approvers.filter(department=pr.department)
-                            approvers = list(dept_apps) if dept_apps.exists() else list(role_approvers)
+                            approvers = (
+                                list(dept_apps) if dept_apps.exists() else list(role_approvers)
+                            )
                         else:
                             approvers = list(role_approvers)
 
             title = f"Reminder: PR {pr.pr_number} Awaiting Your Approval (> {reminder_hours}h)"
             message = (
-                f"Requisition {pr.pr_number} ({pr.title}, ${pr.total_amount:,.2f}) has been pending your "
+                f"Requisition {pr.pr_number} ({pr.title}, ₹{pr.total_amount:,.2f}) has been pending your "
                 f"approval review since {pr.updated_at.strftime('%Y-%m-%d %H:%M')}. Please review promptly."
             )
             for approver in approvers:
