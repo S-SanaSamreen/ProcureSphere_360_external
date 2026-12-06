@@ -56,13 +56,16 @@ def _enforce_internal_contracts_access(request):
     )
     if not user.is_authenticated:
         from django.core.exceptions import PermissionDenied
+
         raise PermissionDenied("Authentication required.")
     if user.is_superuser:
         return
     if role_code == Role.VENDOR_USER or getattr(user, "is_vendor", False):
         from django.core.exceptions import PermissionDenied
-        raise PermissionDenied("External vendors are not authorized to access internal contracts. Use the Vendor Portal.")
 
+        raise PermissionDenied(
+            "External vendors are not authorized to access internal contracts. Use the Vendor Portal."
+        )
 
 
 def _get_user_role(user):
@@ -82,9 +85,7 @@ def _validation_error_text(exc):
 
 
 def _form_error_text(form, prefix):
-    details = "; ".join(
-        f"{field}: {', '.join(errs)}" for field, errs in form.errors.items()
-    )
+    details = "; ".join(f"{field}: {', '.join(errs)}" for field, errs in form.errors.items())
     return f"{prefix} {details}".strip() if details else prefix
 
 
@@ -131,7 +132,19 @@ def _can_view_contract(user, contract):
     return False
 
 
-def _resolve_contract_layout(user, role_code):
+def _resolve_contract_layout(user, role_code, request=None):
+    if request:
+        from_param = request.GET.get("from", "").strip().lower()
+        referer = request.headers.get("referer", "").lower()
+        if from_param == "manager" or "/manager/" in referer:
+            if getattr(user, "is_superuser", False) or role_code in [
+                Role.SUPER_ADMIN,
+                "SUPER_ADMIN",
+                "ADMIN",
+                Role.PROC_MGR,
+                "PROC_MGR",
+            ]:
+                return "manager/base_manager.html"
     if getattr(user, "is_superuser", False) or role_code in [
         Role.SUPER_ADMIN,
         "SUPER_ADMIN",
@@ -186,7 +199,7 @@ def list_view(request):
         "search_query": search_query,
         "querystring": query_params.urlencode(),
         "statuses": Contract.STATUS_CHOICES,
-        "base_layout": _resolve_contract_layout(request.user, role_code),
+        "base_layout": _resolve_contract_layout(request.user, role_code, request=request),
         "role_code": role_code,
     }
     return render(request, "pages/contracts/list.html", context)
@@ -240,7 +253,7 @@ def create_view(request):
     else:
         form = ContractCreateForm()
 
-    base_layout = _resolve_contract_layout(request.user, role_code)
+    base_layout = _resolve_contract_layout(request.user, role_code, request=request)
     return render(
         request,
         "pages/contracts/create.html",
@@ -284,7 +297,9 @@ def detail_view(request, contract_id):
     renewal_form = ContractRenewalForm(initial={"new_value": contract.contract_value})
 
     role_code = _get_user_role(request.user)
-    is_legal_mgr = bool(request.user.is_superuser or role_code in [Role.LEGAL_MGR, Role.SUPER_ADMIN])
+    is_legal_mgr = bool(
+        request.user.is_superuser or role_code in [Role.LEGAL_MGR, Role.SUPER_ADMIN]
+    )
     is_proc_mgr = bool(request.user.is_superuser or role_code in [Role.PROC_MGR, Role.SUPER_ADMIN])
     can_business_approve = bool(is_proc_mgr or role_code == Role.DEPT_APPROVER)
     can_manage_contracts = bool(is_legal_mgr or is_proc_mgr)
@@ -313,7 +328,7 @@ def detail_view(request, contract_id):
         "can_manage_contracts": can_manage_contracts,
         "can_manage_sla": can_manage_sla,
         "can_submit_legal": can_submit_legal,
-        "base_layout": _resolve_contract_layout(request.user, role_code),
+        "base_layout": _resolve_contract_layout(request.user, role_code, request=request),
         "role_code": role_code,
     }
     return render(request, "pages/contracts/detail.html", context)
@@ -479,7 +494,9 @@ def milestone_create_view(request, contract_id):
                 amount=form.cleaned_data["amount"],
                 user=request.user,
             )
-            messages.success(request, f"Milestone '{form.cleaned_data['title']}' added successfully.")
+            messages.success(
+                request, f"Milestone '{form.cleaned_data['title']}' added successfully."
+            )
         except ValidationError as exc:
             messages.error(request, _validation_error_text(exc))
     else:
@@ -533,7 +550,9 @@ def obligation_create_view(request, contract_id):
                 due_date=form.cleaned_data["due_date"],
                 user=request.user,
             )
-            messages.success(request, f"Obligation '{form.cleaned_data['title']}' added successfully.")
+            messages.success(
+                request, f"Obligation '{form.cleaned_data['title']}' added successfully."
+            )
         except ValidationError as exc:
             messages.error(request, _validation_error_text(exc))
     else:
@@ -586,7 +605,9 @@ def document_upload_view(request, contract_id):
                 title=form.cleaned_data["title"],
                 file=form.cleaned_data["file"],
             )
-            messages.success(request, f"Document '{form.cleaned_data['title']}' uploaded successfully.")
+            messages.success(
+                request, f"Document '{form.cleaned_data['title']}' uploaded successfully."
+            )
         except ValidationError as exc:
             messages.error(request, _validation_error_text(exc))
     else:
@@ -669,7 +690,10 @@ def _build_missing_contract_document_pdf(contract, document, retrieved_by):
             ["Generated At", escape(str(retrieved_at))],
         ]
         table = Table(
-            [[Paragraph(f"<b>{escape(k)}</b>", meta_style), Paragraph(v, meta_style)] for k, v in rows],
+            [
+                [Paragraph(f"<b>{escape(k)}</b>", meta_style), Paragraph(v, meta_style)]
+                for k, v in rows
+            ],
             colWidths=[160, 355],
         )
         table.setStyle(
@@ -973,7 +997,10 @@ def legal_reject_vendor_credentials_view(request, dispatch_id):
     rejection_type = request.POST.get("rejection_type", "CHANGES_REQUIRED")
     try:
         dispatch = legal_reject_vendor_credentials_service(
-            dispatch_id=dispatch_id, legal_user=request.user, notes=notes, rejection_type=rejection_type
+            dispatch_id=dispatch_id,
+            legal_user=request.user,
+            notes=notes,
+            rejection_type=rejection_type,
         )
         if rejection_type.strip().upper() == "REJECT":
             messages.warning(

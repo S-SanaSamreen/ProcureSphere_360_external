@@ -56,7 +56,15 @@ class SourcingEventSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         # Status only changes through explicit action endpoints (publish/close/...).
-        read_only_fields = ["id", "event_number", "status", "is_sealed", "published_at", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "event_number",
+            "status",
+            "is_sealed",
+            "published_at",
+            "created_at",
+            "updated_at",
+        ]
 
     def get_published_at(self, obj):
         if obj.status == SourcingEvent.STATUS_DRAFT:
@@ -112,8 +120,14 @@ class SourcingEventSerializer(serializers.ModelSerializer):
             return "BIDDING_OPEN"
         if obj.status == SourcingEvent.STATUS_TECHNICAL_REVIEW:
             return "TECHNICAL_REVIEW"
+        if obj.status == SourcingEvent.STATUS_COMMERCIAL_REVIEW:
+            return "COMMERCIAL_REVIEW"
         if obj.status == SourcingEvent.STATUS_AWARD_APPROVAL:
-            return "READY_FOR_AWARD"
+            bids_cnt = self.get_submitted_bid_count(obj)
+            return "READY_FOR_AWARD" if bids_cnt > 0 else "NO_BIDS"
+        if obj.status == SourcingEvent.STATUS_CANCELLED:
+            bids_cnt = self.get_submitted_bid_count(obj)
+            return "NO_BIDS" if bids_cnt == 0 else "CANCELLED"
         return obj.status
 
 
@@ -295,22 +309,31 @@ class AmendBidPayload(serializers.Serializer):
 
     def validate_line_items(self, value):
         from decimal import Decimal, InvalidOperation
+
         for idx, item in enumerate(value):
             price = item.get("quoted_unit_price")
             if price is None:
-                raise serializers.ValidationError(f"Line item {idx + 1} is missing quoted_unit_price.")
+                raise serializers.ValidationError(
+                    f"Line item {idx + 1} is missing quoted_unit_price."
+                )
             try:
                 d_price = Decimal(str(price))
                 if d_price < Decimal("0.00"):
-                    raise serializers.ValidationError(f"Quoted unit price cannot be negative for line item {idx + 1}.")
+                    raise serializers.ValidationError(
+                        f"Quoted unit price cannot be negative for line item {idx + 1}."
+                    )
             except (InvalidOperation, TypeError, ValueError):
-                raise serializers.ValidationError(f"Invalid quoted unit price for line item {idx + 1}.")
+                raise serializers.ValidationError(
+                    f"Invalid quoted unit price for line item {idx + 1}."
+                )
             qty = item.get("quantity")
             if qty is not None:
                 try:
                     d_qty = Decimal(str(qty))
                     if d_qty <= Decimal("0.00"):
-                        raise serializers.ValidationError(f"Quantity must be greater than zero for line item {idx + 1}.")
+                        raise serializers.ValidationError(
+                            f"Quantity must be greater than zero for line item {idx + 1}."
+                        )
                 except (InvalidOperation, TypeError, ValueError):
                     raise serializers.ValidationError(f"Invalid quantity for line item {idx + 1}.")
         return value

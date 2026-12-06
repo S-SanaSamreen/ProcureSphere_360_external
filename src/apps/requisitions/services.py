@@ -91,17 +91,25 @@ def create_purchase_requisition_service(
     total = Decimal("0.00")
     for item in line_items:
         if "quantity" not in item:
-            raise ValidationError(f"Quantity is required for line item '{item.get('item_description', '')}'.")
+            raise ValidationError(
+                f"Quantity is required for line item '{item.get('item_description', '')}'."
+            )
         if "estimated_unit_price" not in item:
-            raise ValidationError(f"Estimated unit price is required for line item '{item.get('item_description', '')}'.")
+            raise ValidationError(
+                f"Estimated unit price is required for line item '{item.get('item_description', '')}'."
+            )
         try:
             qty = Decimal(str(item["quantity"]))
         except Exception:
-            raise ValidationError(f"Quantity for line item '{item.get('item_description', '')}' must be a valid number.")
+            raise ValidationError(
+                f"Quantity for line item '{item.get('item_description', '')}' must be a valid number."
+            )
         try:
             unit_price = Decimal(str(item["estimated_unit_price"]))
         except Exception:
-            raise ValidationError(f"Estimated unit price for line item '{item.get('item_description', '')}' must be a valid number.")
+            raise ValidationError(
+                f"Estimated unit price for line item '{item.get('item_description', '')}' must be a valid number."
+            )
 
         if qty <= Decimal("0.00"):
             raise ValidationError(
@@ -159,7 +167,7 @@ def create_purchase_requisition_service(
 
 @transaction.atomic
 def submit_purchase_requisition_service(
-    *, requisition: PurchaseRequisition, user: User
+    *, requisition: PurchaseRequisition, user: User, allow_budget_exception: bool = False
 ) -> PurchaseRequisition:
     """
     Submits a PR for approval:
@@ -199,7 +207,7 @@ def submit_purchase_requisition_service(
     if not chain:
         dept_name = requisition.department.name if requisition.department else "Global"
         raise ValidationError(
-            f"No active approval policy found matching requisition amount ${requisition.total_amount:,.2f} "
+            f"No active approval policy found matching requisition amount ₹{requisition.total_amount:,.2f} "
             f"and department '{dept_name}'. Submission rejected under fail-closed routing rule."
         )
 
@@ -208,8 +216,15 @@ def submit_purchase_requisition_service(
         check_and_reserve_budget_service(requisition=requisition, requested_by_user=user)
         requisition.status = PurchaseRequisition.STATUS_MANAGER_REVIEW
     except BudgetOverrunException:
-        # Route to budget exception review
-        requisition.status = PurchaseRequisition.STATUS_BUDGET_REVIEW
+        if allow_budget_exception:
+            # Explicitly authorized route to budget exception review
+            requisition.status = PurchaseRequisition.STATUS_BUDGET_REVIEW
+        else:
+            cc_code = requisition.cost_center.code if requisition.cost_center else "N/A"
+            raise ValidationError(
+                f"Insufficient budget for Cost Center '{cc_code}'. "
+                f"Requested: ₹{requisition.total_amount:,.2f}. Requisition submission rejected under fail-closed budget policy."
+            )
 
     previous_status = PurchaseRequisition.STATUS_DRAFT
     requisition.save(update_fields=["status", "updated_at"])
@@ -284,7 +299,7 @@ def submit_purchase_requisition_service(
                 recipient=fin_user,
                 notification_type=Notification.TYPE_APPROVAL_REQUIRED,
                 title=f"Budget Exception Alert: PR {requisition.pr_number} Exceeds Budget",
-                message=f"Requisition {requisition.pr_number} (${requisition.total_amount:,.2f}) exceeds available budget for Cost Center {requisition.cost_center.code} and requires Finance AP budget exception approval.",
+                message=f"Requisition {requisition.pr_number} (₹{requisition.total_amount:,.2f}) exceeds available budget for Cost Center {requisition.cost_center.code} and requires Finance AP budget exception approval.",
                 target_url=f"/requisitions/{requisition.id}/",
             )
         for approver in approver_list:
@@ -292,7 +307,7 @@ def submit_purchase_requisition_service(
                 recipient=approver,
                 notification_type=Notification.TYPE_APPROVAL_REQUIRED,
                 title=f"Budget Alert: PR {requisition.pr_number} Exceeds Budget",
-                message=f"Requisition {requisition.pr_number} (${requisition.total_amount:,.2f}) exceeds available budget for Cost Center {requisition.cost_center.code} and is queued for Finance AP budget exception review.",
+                message=f"Requisition {requisition.pr_number} (₹{requisition.total_amount:,.2f}) exceeds available budget for Cost Center {requisition.cost_center.code} and is queued for Finance AP budget exception review.",
                 target_url=f"/requisitions/{requisition.id}/",
             )
     else:
@@ -301,7 +316,7 @@ def submit_purchase_requisition_service(
                 recipient=approver,
                 notification_type=Notification.TYPE_APPROVAL_REQUIRED,
                 title=f"New PR Approval Request: {requisition.pr_number}",
-                message=f"Requisition {requisition.pr_number} ({requisition.title}) amounting to ${requisition.total_amount:,.2f} requires your department approval review.",
+                message=f"Requisition {requisition.pr_number} ({requisition.title}) amounting to ₹{requisition.total_amount:,.2f} requires your department approval review.",
                 target_url=f"/requisitions/{requisition.id}/",
             )
 
@@ -344,16 +359,26 @@ def approve_purchase_requisition_service(
         approver_role_code = getattr(approver, "role_code", None) or (
             approver.role.code if hasattr(approver, "role") and approver.role else None
         )
-        if not (approver.is_superuser or approver_role_code in [Role.FINANCE_AP, Role.PROC_MGR, Role.SUPER_ADMIN]):
-            raise ValidationError("Permission Denied: Only Finance AP or Procurement Manager can approve a budget overrun exception.")
+        if not (
+            approver.is_superuser
+            or approver_role_code in [Role.FINANCE_AP, Role.PROC_MGR, Role.SUPER_ADMIN]
+        ):
+            raise ValidationError(
+                "Permission Denied: Only Finance AP or Procurement Manager can approve a budget overrun exception."
+            )
 
         # Check if cost center budget allows overspend
         from apps.budgets.models import Budget
+
         budget = Budget.objects.filter(cost_center=requisition.cost_center).first()
-        if budget and not budget.allow_overspend and requisition.total_amount > budget.available_amount:
+        if (
+            budget
+            and not budget.allow_overspend
+            and requisition.total_amount > budget.available_amount
+        ):
             raise ValidationError(
                 f"Budget overspend is not permitted for Cost Center '{requisition.cost_center.code}'. "
-                f"allow_overspend is disabled and requested amount (${requisition.total_amount:,.2f}) exceeds available budget (${budget.available_amount:,.2f})."
+                f"allow_overspend is disabled and requested amount (₹{requisition.total_amount:,.2f}) exceeds available budget (₹{budget.available_amount:,.2f})."
             )
 
         # Finance AP (or Procurement Manager fallback) is approving an overrun explicitly, force the reservation
@@ -363,7 +388,9 @@ def approve_purchase_requisition_service(
         requisition.status = PurchaseRequisition.STATUS_APPROVED
         requisition.save(update_fields=["status", "updated_at"])
 
-        actor_label = "Finance AP" if approver_role_code == Role.FINANCE_AP else "Procurement Manager"
+        actor_label = (
+            "Finance AP" if approver_role_code == Role.FINANCE_AP else "Procurement Manager"
+        )
         record_approval_action_service(
             target_object_id=requisition.id,
             target_model_name="PurchaseRequisition",
@@ -434,7 +461,9 @@ def approve_purchase_requisition_service(
     current_policy_step = None
     if chain:
         if current_step_index >= len(chain):
-            raise ValidationError("All approval steps for this requisition have already been completed.")
+            raise ValidationError(
+                "All approval steps for this requisition have already been completed."
+            )
 
         step_info = chain[current_step_index]
         current_policy_step = step_info["policy_step"]
@@ -444,17 +473,30 @@ def approve_purchase_requisition_service(
 
         # Validate approver authorization for this step (SMK-AP-005)
         is_authorized = False
-        if approver.is_superuser:
+        approver_role_code = getattr(approver, "role_code", None) or (
+            approver.role.code if hasattr(approver, "role") and approver.role else None
+        )
+        if approver.is_superuser or approver_role_code == Role.SUPER_ADMIN:
             is_authorized = True
         elif specific_approver:
             if approver == effective_approver or approver == specific_approver:
                 is_authorized = True
         else:
-            approver_role_code = getattr(approver.role, "code", None)
-            if (getattr(approver, "role_id", None) == required_role.id) or (approver_role_code == required_role.code):
+            if (getattr(approver, "role_id", None) == required_role.id) or (
+                approver_role_code == required_role.code
+            ):
                 if required_role.code == Role.DEPT_APPROVER:
-                    req_dept = requisition.department or (requisition.cost_center.department if requisition.cost_center else None)
-                    if (approver.department_id and req_dept and approver.department_id != req_dept.id) and not (requisition.cost_center and approver.id == requisition.cost_center.manager_id):
+                    req_dept = requisition.department or (
+                        requisition.cost_center.department if requisition.cost_center else None
+                    )
+                    if (
+                        approver.department_id
+                        and req_dept
+                        and approver.department_id != req_dept.id
+                    ) and not (
+                        requisition.cost_center
+                        and approver.id == requisition.cost_center.manager_id
+                    ):
                         has_own_approver = (
                             User.objects.filter(
                                 role__code=Role.DEPT_APPROVER,
@@ -465,10 +507,41 @@ def approve_purchase_requisition_service(
                             .exists()
                         )
                         if has_own_approver:
-                            raise ValidationError("Department Approver can only approve requisitions for their own department.")
+                            raise ValidationError(
+                                "Department Approver can only approve requisitions for their own department."
+                            )
                     is_authorized = True
                 else:
                     is_authorized = True
+            elif approver_role_code == Role.DEPT_APPROVER and getattr(
+                required_role, "code", None
+            ) in [Role.PROC_MGR, "PROC_MGR"]:
+                req_dept = requisition.department or (
+                    requisition.cost_center.department if requisition.cost_center else None
+                )
+                if (
+                    approver.department_id and req_dept and approver.department_id != req_dept.id
+                ) and not (
+                    requisition.cost_center and approver.id == requisition.cost_center.manager_id
+                ):
+                    has_own_approver = (
+                        User.objects.filter(
+                            role__code=Role.DEPT_APPROVER,
+                            department=req_dept,
+                            is_active=True,
+                        )
+                        .exclude(id=approver.id)
+                        .exists()
+                    )
+                    if has_own_approver:
+                        raise ValidationError(
+                            "Department Approver can only approve requisitions for their own department."
+                        )
+                is_authorized = True
+            elif approver_role_code == Role.PROC_MGR and (
+                required_role.code == Role.PROC_MGR or len(chain) == 1
+            ):
+                is_authorized = True
 
         # Enforce multi-tenant organization boundary: Approver must belong to the requisition's organization
         target_org = (
@@ -480,8 +553,15 @@ def approve_purchase_requisition_service(
                 else getattr(requisition.requester, "effective_organization", None)
             )
         )
-        approver_org = getattr(approver, "effective_organization", None) or getattr(approver, "organization", None)
-        if target_org and approver_org and target_org.id != approver_org.id and not (approver.is_superuser and not approver.organization_id):
+        approver_org = getattr(approver, "effective_organization", None) or getattr(
+            approver, "organization", None
+        )
+        if (
+            target_org
+            and approver_org
+            and target_org.id != approver_org.id
+            and not (approver.is_superuser and not approver.organization_id)
+        ):
             raise ValidationError(
                 f"Access Denied: You cannot approve requisitions belonging to another organization ({target_org.name})."
             )
@@ -597,30 +677,59 @@ def reject_purchase_requisition_service(
         raise ValidationError("Rejection justification comments are mandatory.")
 
     from apps.accounts.models import Role
+
     target_org = getattr(requisition.department, "organization", None) or (
-        requisition.cost_center.department.organization if requisition.cost_center and requisition.cost_center.department else None
+        requisition.cost_center.department.organization
+        if requisition.cost_center and requisition.cost_center.department
+        else None
     )
-    approver_org = getattr(approver, "effective_organization", None) or getattr(approver, "organization", None)
-    if target_org and approver_org and target_org.id != approver_org.id and not (approver.is_superuser and not getattr(approver, "organization_id", None)):
+    approver_org = getattr(approver, "effective_organization", None) or getattr(
+        approver, "organization", None
+    )
+    if (
+        target_org
+        and approver_org
+        and target_org.id != approver_org.id
+        and not (approver.is_superuser and not getattr(approver, "organization_id", None))
+    ):
         raise ValidationError(
             f"Access Denied: You cannot reject requisitions belonging to another organization ({target_org.name})."
         )
 
     if requisition.requester_id == approver.id and not approver.is_superuser:
-        raise ValidationError("Self-rejection is prohibited: Requesters cannot reject their own Purchase Requisitions via approver workflow.")
+        raise ValidationError(
+            "Self-rejection is prohibited: Requesters cannot reject their own Purchase Requisitions via approver workflow."
+        )
 
     role_code = getattr(approver, "role_code", None) or (
         approver.role.code if getattr(approver, "role", None) else None
     )
-    if requisition.status in [PurchaseRequisition.STATUS_SUBMITTED, PurchaseRequisition.STATUS_MANAGER_REVIEW]:
-        if not (approver.is_superuser or role_code in [Role.SUPER_ADMIN, Role.DEPT_APPROVER, Role.PROC_MGR]):
-            raise ValidationError(f"User '{approver.email}' with role '{role_code}' is not authorized to reject requisitions in Manager Review.")
+    if requisition.status in [
+        PurchaseRequisition.STATUS_SUBMITTED,
+        PurchaseRequisition.STATUS_MANAGER_REVIEW,
+    ]:
+        if not (
+            approver.is_superuser
+            or role_code in [Role.SUPER_ADMIN, Role.DEPT_APPROVER, Role.PROC_MGR]
+        ):
+            raise ValidationError(
+                f"User '{approver.email}' with role '{role_code}' is not authorized to reject requisitions in Manager Review."
+            )
     elif requisition.status == PurchaseRequisition.STATUS_BUDGET_REVIEW:
-        if not (approver.is_superuser or role_code in [Role.SUPER_ADMIN, Role.FINANCE_AP, Role.PROC_MGR]):
-            raise ValidationError(f"User '{approver.email}' with role '{role_code}' is not authorized to reject requisitions in Budget Review.")
+        if not (
+            approver.is_superuser or role_code in [Role.SUPER_ADMIN, Role.FINANCE_AP, Role.PROC_MGR]
+        ):
+            raise ValidationError(
+                f"User '{approver.email}' with role '{role_code}' is not authorized to reject requisitions in Budget Review."
+            )
     else:
-        if not (approver.is_superuser or role_code in [Role.SUPER_ADMIN, Role.DEPT_APPROVER, Role.PROC_MGR]):
-            raise ValidationError(f"User '{approver.email}' is not authorized to reject purchase requisitions.")
+        if not (
+            approver.is_superuser
+            or role_code in [Role.SUPER_ADMIN, Role.DEPT_APPROVER, Role.PROC_MGR]
+        ):
+            raise ValidationError(
+                f"User '{approver.email}' is not authorized to reject purchase requisitions."
+            )
 
     previous_status = requisition.status
     requisition.status = PurchaseRequisition.STATUS_REJECTED

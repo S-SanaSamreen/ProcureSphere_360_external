@@ -56,7 +56,9 @@ class TestUnitDefectRemediation:
         When settings.DEBUG is False, unhandled 500 exceptions must not expose
         internal raw exception strings (preventing CWE-209 information disclosure).
         """
-        exc = RuntimeError("Secret database credentials or internal stack trace: /var/procuresphere/secret.key")
+        exc = RuntimeError(
+            "Secret database credentials or internal stack trace: /var/procuresphere/secret.key"
+        )
         context = {"request": MagicMock()}
 
         with override_settings(DEBUG=False):
@@ -66,10 +68,15 @@ class TestUnitDefectRemediation:
             assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
             assert "error" in response.data
             assert response.data["error"]["code"] == "INTERNAL_SERVER_ERROR"
-            assert response.data["error"]["message"] == "An unexpected internal server error occurred."
+            assert (
+                response.data["error"]["message"] == "An unexpected internal server error occurred."
+            )
             # Details must be sanitized, not containing the sensitive string
             assert "secret.key" not in response.data["error"]["details"]
-            assert response.data["error"]["details"] == "An unexpected error occurred. Please contact the system administrator."
+            assert (
+                response.data["error"]["details"]
+                == "An unexpected error occurred. Please contact the system administrator."
+            )
 
     def test_custom_exception_handler_shows_details_in_debug_mode(self):
         """
@@ -103,25 +110,33 @@ class TestUnitDefectRemediation:
         assert perm.has_permission(post_request, None) is True
 
         # Legal Manager
-        legal_role = Role.objects.get_or_create(code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"})[0]
+        legal_role = Role.objects.get_or_create(
+            code=Role.LEGAL_MGR, defaults={"name": "Legal Manager"}
+        )[0]
         legal_user = User(email="legal@example.com", role=legal_role)
         post_request.user = legal_user
         assert perm.has_permission(post_request, None) is True
 
         # Procurement Manager
-        pm_role = Role.objects.get_or_create(code=Role.PROC_MGR, defaults={"name": "Procurement Manager"})[0]
+        pm_role = Role.objects.get_or_create(
+            code=Role.PROC_MGR, defaults={"name": "Procurement Manager"}
+        )[0]
         pm_user = User(email="pm@example.com", role=pm_role)
         post_request.user = pm_user
         assert perm.has_permission(post_request, None) is True
 
         # Procurement Executive (must be FALSE for unsafe/write methods)
-        pe_role = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})[0]
+        pe_role = Role.objects.get_or_create(
+            code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+        )[0]
         pe_user = User(email="pe@example.com", role=pe_role)
         post_request.user = pe_user
         assert perm.has_permission(post_request, None) is False
 
         # Requester (must be FALSE)
-        req_role = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})[0]
+        req_role = Role.objects.get_or_create(code=Role.REQUESTER, defaults={"name": "Requester"})[
+            0
+        ]
         req_user = User(email="req@example.com", role=req_role)
         post_request.user = req_user
         assert perm.has_permission(post_request, None) is False
@@ -138,7 +153,9 @@ class TestUnitDefectRemediation:
         """
         factory = RequestFactory()
         request = factory.get("/procurement/")
-        pe_role = Role.objects.get_or_create(code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"})[0]
+        pe_role = Role.objects.get_or_create(
+            code=Role.PROC_EXEC, defaults={"name": "Procurement Executive"}
+        )[0]
         pe_user = User(email="pe@example.com", role=pe_role)
         request.user = pe_user
 
@@ -181,4 +198,3 @@ class TestUnitDefectRemediation:
         result = validate_pr_attachment(valid_pdf)
         assert result == valid_pdf
         assert valid_pdf.tell() == 4
-

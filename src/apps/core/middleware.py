@@ -50,7 +50,11 @@ class RequestIDMiddleware:
 
     def __call__(self, request):
         raw_request_id = request.headers.get("X-Request-ID")
-        request_id = raw_request_id.strip() if raw_request_id and raw_request_id.strip() else str(uuid.uuid4())
+        request_id = (
+            raw_request_id.strip()
+            if raw_request_id and raw_request_id.strip()
+            else str(uuid.uuid4())
+        )
         request.request_id = request_id
         _request_context.request_id = request_id
 
@@ -154,11 +158,26 @@ class SecurityHeadersMiddleware:
             if "sessionid" in response.cookies:
                 response.cookies["sessionid"]["secure"] = True
 
+        # Prevent browser back/forward cache (bfcache) from restoring sensitive authenticated dashboards
+        if (
+            hasattr(request, "user")
+            and request.user.is_authenticated
+            and not request.path.startswith("/static/")
+        ):
+            response["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
+            response["Pragma"] = "no-cache"
+            response["Expires"] = "0"
+
         # Prevent DEBUG mode information leakage on 404 responses (DEF-006)
         if response.status_code == 404 and not request.path.startswith("/api/"):
             content = getattr(response, "content", b"")
-            if b"Page not found at" in content or b"DEBUG = True" in content or b"URLconf" in content:
+            if (
+                b"Page not found at" in content
+                or b"DEBUG = True" in content
+                or b"URLconf" in content
+            ):
                 from apps.core.views import custom_404_view
+
                 return custom_404_view(request)
 
         return response
@@ -222,7 +241,9 @@ class VendorPortalIsolationMiddleware:
                             )
                         from django.core.exceptions import PermissionDenied
 
-                        raise PermissionDenied("Vendors are restricted to the Vendor Portal (/vendor/).")
+                        raise PermissionDenied(
+                            "Vendors are restricted to the Vendor Portal (/vendor/)."
+                        )
 
         return self.get_response(request)
 
@@ -260,4 +281,3 @@ class HtmxAuthInterceptorMiddleware:
                 response["HX-Redirect"] = "/login/?session_expired=1"
 
         return response
-

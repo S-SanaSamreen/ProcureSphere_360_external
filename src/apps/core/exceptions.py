@@ -1,4 +1,5 @@
 import decimal
+import json
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DataError
@@ -9,6 +10,7 @@ from rest_framework.exceptions import (
     AuthenticationFailed,
     NotAuthenticated,
     NotFound,
+    ParseError,
     PermissionDenied,
     Throttled,
 )
@@ -25,17 +27,23 @@ def _get_active_request_id(context=None):
         rid = getattr(req, "request_id", None) or getattr(req, "correlation_id", None)
         if rid:
             return str(rid)
-        header_rid = req.headers.get("X-Request-ID") if hasattr(req, "headers") else req.META.get("HTTP_X_REQUEST_ID")
+        header_rid = (
+            req.headers.get("X-Request-ID")
+            if hasattr(req, "headers")
+            else req.META.get("HTTP_X_REQUEST_ID")
+        )
         if header_rid:
             return str(header_rid)
     try:
         from apps.core.middleware import get_current_request_id
+
         rid = get_current_request_id()
         if rid:
             return str(rid)
     except Exception:
         pass
     import uuid
+
     return str(uuid.uuid4())
 
 
@@ -53,6 +61,19 @@ def custom_exception_handler(exc, context):
     }
     """
     req_id = _get_active_request_id(context)
+
+    if isinstance(exc, (ParseError, json.JSONDecodeError)):
+        return Response(
+            {
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Malformed JSON payload in request body.",
+                    "details": str(exc),
+                    "request_id": req_id,
+                }
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     if isinstance(exc, (decimal.InvalidOperation, OverflowError, DataError, ValueError)):
         return Response(
@@ -82,6 +103,7 @@ def custom_exception_handler(exc, context):
         )
 
     from django.db import IntegrityError
+
     if isinstance(exc, IntegrityError):
         err_str = str(exc).lower()
         if "po_number" in err_str:
@@ -90,7 +112,9 @@ def custom_exception_handler(exc, context):
                     "error": {
                         "code": "DUPLICATE_RESOURCE",
                         "message": "A Purchase Order with this PO number already exists.",
-                        "details": {"po_number": ["Purchase Order with this PO number already exists."]},
+                        "details": {
+                            "po_number": ["Purchase Order with this PO number already exists."]
+                        },
                         "request_id": req_id,
                     }
                 },
@@ -102,7 +126,9 @@ def custom_exception_handler(exc, context):
                     "error": {
                         "code": "DUPLICATE_RESOURCE",
                         "message": "A Goods Receipt with this GRN or Delivery Note already exists.",
-                        "details": {"grn_number": ["Goods receipt with this identifier already exists."]},
+                        "details": {
+                            "grn_number": ["Goods receipt with this identifier already exists."]
+                        },
                         "request_id": req_id,
                     }
                 },
@@ -182,10 +208,16 @@ def custom_exception_handler(exc, context):
 
         if "ErrorDetail(" in message or "[" in message:
             import re
-            cleaned = re.sub(r"\[?ErrorDetail\(string=[\'\"](.*?)[\'\"](?:\s*,\s*code=[\'\"]\w+[\'\"])?\)[,\s\]]*", r"\1", message).strip("[]'\" ")
+
+            cleaned = re.sub(
+                r"\[?ErrorDetail\(string=[\'\"](.*?)[\'\"](?:\s*,\s*code=[\'\"]\w+[\'\"])?\)[,\s\]]*",
+                r"\1",
+                message,
+            ).strip("[]'\" ")
             if cleaned:
                 message = cleaned
             import re
+
             m = re.search(r"""ErrorDetail\(string=['"](.*?)['"]""", message)
             if m:
                 message = m.group(1)

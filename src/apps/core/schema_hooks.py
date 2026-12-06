@@ -21,9 +21,7 @@ def custom_postprocessing_hook(result, generator, request, public):
     }
     schemas["ErrorResponse"] = {
         "type": "object",
-        "properties": {
-            "error": {"$ref": "#/components/schemas/ErrorDetail"}
-        },
+        "properties": {"error": {"$ref": "#/components/schemas/ErrorDetail"}},
         "required": ["error"],
     }
 
@@ -43,11 +41,7 @@ def custom_postprocessing_hook(result, generator, request, public):
 
     error_response_ref = {
         "description": "Error response",
-        "content": {
-            "application/json": {
-                "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-            }
-        }
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
     }
 
     paths = result.get("paths", {})
@@ -57,6 +51,18 @@ def custom_postprocessing_hook(result, generator, request, public):
             paths[path].pop("delete", None)
             if not paths[path]:
                 paths.pop(path, None)
+
+    # Exclude internal UI AJAX / session polling endpoints not in public API inventory
+    internal_paths = [
+        "/api/v1/admin/dashboard/",
+        "/api/v1/superadmin/dashboard/",
+        "/api/v1/approver/dashboard/",
+        "/api/v1/approver/queue/",
+        "/api/v1/approver/decision/",
+        "/api/v1/auth/session-keepalive/",
+    ]
+    for ip in internal_paths:
+        paths.pop(ip, None)
 
     for path, path_item in paths.items():
         for method, operation in path_item.items():
@@ -72,9 +78,6 @@ def custom_postprocessing_hook(result, generator, request, public):
 
             # For unsafe methods, add X-CSRFToken parameter or declare security requirement
             if method.lower() in ["post", "put", "patch", "delete"]:
-                operation.setdefault("security", [
-                    {"cookieAuth": [], "csrfToken": []}
-                ])
+                operation.setdefault("security", [{"cookieAuth": [], "csrfToken": []}])
 
     return result
-

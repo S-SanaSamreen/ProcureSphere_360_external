@@ -24,7 +24,7 @@ def scope_purchase_orders_queryset(qs, user):
     if user.is_superuser or role_code == Role.SUPER_ADMIN:
         return qs
 
-    # Vendor scoping: only visible once issued (never DRAFT or pending APPROVAL)
+    # Vendor scoping: strictly scoped to own vendor, and only issued/active orders (never internal DRAFT/APPROVAL states)
     if getattr(user, "is_vendor", False) or role_code == Role.VENDOR_USER:
         vendor_id = getattr(user, "vendor_id", None)
         if not vendor_id:

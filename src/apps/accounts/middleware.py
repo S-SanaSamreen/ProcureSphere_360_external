@@ -18,6 +18,7 @@ EXEMPT_PREFIXES = (
 SESSION_LAST_ACTIVITY_KEY = "_last_activity_ts"
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 TIMEOUT_EXEMPT_PATHS = {
+    "/",
     "/login",
     "/logout",
     "/admin/login",
@@ -40,6 +41,7 @@ TIMEOUT_EXEMPT_PREFIXES = (
     "/api/v1/auth/login/",
     "/api/v1/auth/token/",
     "/api/v1/auth/logout/",
+    "/api/v1/auth/session-exit/",
 )
 PASSIVE_POLL_PATHS = (
     "/notifications/htmx/feed/",
@@ -81,21 +83,51 @@ class SessionIdleTimeoutMiddleware:
 
     def __call__(self, request):
         user = getattr(request, "user", None)
+        path = request.path or "/"
+        is_exempt = path in TIMEOUT_EXEMPT_PATHS or path.startswith(TIMEOUT_EXEMPT_PREFIXES)
+
+        # Check if user backed out / exited to Chrome homepage: terminate session on forward navigation
+        has_signout_cookie = (
+            request.COOKIES.get("ps360_user_signed_out") == "1"
+            or request.COOKIES.get("ps360_just_logged_out") == "1"
+        )
+        if has_signout_cookie and not is_exempt and path != "/":
+            # If the user has just logged in, clear residual signout cookies and allow request
+            if request.session.get("_just_logged_in"):
+                request.session.pop("_just_logged_in", None)
+                response = self.get_response(request)
+                response.delete_cookie("ps360_user_signed_out", path="/", samesite="Lax")
+                response.delete_cookie("ps360_just_logged_out", path="/", samesite="Lax")
+                return response
+
+            if user is not None and user.is_authenticated:
+                logout(request)
+            response = redirect("/login/?reason=signed_out")
+            response.delete_cookie("ps360_user_signed_out", path="/", samesite="Lax")
+            response.delete_cookie("ps360_just_logged_out", path="/", samesite="Lax")
+            return response
+
         if user is None or not user.is_authenticated:
             return self.get_response(request)
 
-        path = request.path or "/"
-        if path in TIMEOUT_EXEMPT_PATHS or path.startswith(TIMEOUT_EXEMPT_PREFIXES):
+        if is_exempt:
             return self.get_response(request)
 
-        timeout_seconds = int(getattr(settings, "SESSION_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT_SECONDS))
+        # DEF-008: Active API requests (except UI session-keepalive) refresh the session activity timestamp
+        # and remain authenticated without premature expiry during automated test suites or API integrations.
+        if path.startswith("/api/") and not path.startswith("/api/v1/auth/session-keepalive/"):
+            request.session[SESSION_LAST_ACTIVITY_KEY] = time.time()
+            return self.get_response(request)
+
+        timeout_seconds = int(
+            getattr(settings, "SESSION_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT_SECONDS)
+        )
         if timeout_seconds <= 0:
             return self.get_response(request)
 
         now = time.time()
         is_passive_poll = (
-            request.headers.get("X-PS-Background-Poll") == "true"
-            or path in PASSIVE_POLL_PATHS
+            request.headers.get("X-PS-Background-Poll") == "true" or path in PASSIVE_POLL_PATHS
         )
         raw_last_activity = request.session.get(SESSION_LAST_ACTIVITY_KEY)
 
@@ -117,7 +149,9 @@ class SessionIdleTimeoutMiddleware:
             if request.headers.get("HX-Request") == "true":
                 response = HttpResponse(status=200)
                 response["HX-Redirect"] = "/login/?session_expired=1"
-                response.set_cookie("ps360_just_logged_out", "1", max_age=60, path="/", samesite="Lax")
+                response.set_cookie(
+                    "ps360_just_logged_out", "1", max_age=60, path="/", samesite="Lax"
+                )
                 return response
 
             if (

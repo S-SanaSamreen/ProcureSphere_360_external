@@ -57,47 +57,25 @@ from .permissions import can_legal_verify_vendor, can_operate_governance
 logger = logging.getLogger(__name__)
 
 
-
-
-
 @transaction.atomic
-
 def register_vendor_service(
-
     *,
-
     legal_name: str,
-
     tax_identification_number: str,
-
     category: VendorCategory,
-
     email: str,
-
     address: str,
-
     trade_name: str = "",
-
     registration_number: str = "",
-
     phone: str = "",
-
     bank_name: str = "",
-
     bank_account_number: str = "",
-
     bank_routing_code: str = "",
-
     created_by_user: User = None,
-
     organization=None,
-
     pan_number: str = "",
-
     gstin: str = "",
-
 ) -> Vendor:
-
     """
 
     Registers a new vendor in DRAFT status with unique vendor number.
@@ -109,8 +87,6 @@ def register_vendor_service(
     if organization is None and created_by_user:
 
         organization = getattr(created_by_user, "effective_organization", None)
-
-
 
     legal_name = validate_legal_name(legal_name)
     trade_name = validate_no_html_or_script(trade_name, "Trade name")
@@ -128,13 +104,9 @@ def register_vendor_service(
 
         raise ValidationError(f"Vendor with tax ID '{tax_identification_number}' already exists.")
 
-
-
     norm_pan = normalize_tax_identifier(pan_number)
 
     norm_gstin = normalize_tax_identifier(gstin)
-
-
 
     if norm_pan:
 
@@ -147,8 +119,6 @@ def register_vendor_service(
     if norm_pan and norm_gstin:
 
         validate_pan_gstin_consistency(norm_pan, norm_gstin)
-
-
 
     # Derive recognizable PAN or GSTIN from legacy tax_identification_number if not provided
 
@@ -170,120 +140,62 @@ def register_vendor_service(
 
         norm_pan = extract_pan_from_gstin(norm_gstin) or ""
 
-
-
     from apps.core.services import generate_document_number
-
-
 
     vendor_number = generate_document_number(Vendor, "vendor_number", "VND")
 
-
-
     vendor = Vendor.objects.create(
-
         legal_name=legal_name,
-
         trade_name=trade_name,
-
         vendor_number=vendor_number,
-
         tax_identification_number=tax_identification_number,
-
         pan_number=norm_pan,
-
         gstin=norm_gstin,
-
         registration_number=registration_number,
-
         organization=organization,
-
         category=category,
-
         email=email,
-
         phone=phone,
-
         address=address,
-
         bank_name=bank_name,
-
         bank_account_number=bank_account_number,
-
         bank_routing_code=bank_routing_code,
-
         status=Vendor.STATUS_DRAFT,
-
         created_by=created_by_user,
-
     )
-
-
 
     AuditLog.objects.create(
-
         actor=created_by_user,
-
         action=AuditLog.ACTION_CREATE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         new_state={
-
             "status": vendor.status,
-
             "vendor_number": vendor.vendor_number,
-
             "legal_name": vendor.legal_name,
-
             "pan_number": vendor.pan_number,
-
             "gstin": vendor.gstin,
-
         },
-
     )
-
-
 
     return vendor
 
 
-
-
-
 @transaction.atomic
-
 def update_vendor_service(
-
     *,
-
     vendor: Vendor,
-
     actor: User,
-
     legal_name: str,
-
     trade_name: str,
-
     email: str,
-
     phone: str,
-
     address: str,
-
     category: VendorCategory,
-
     bank_name: str,
-
     bank_account_number: str,
-
     bank_routing_code: str,
-
 ) -> Vendor:
-
     """
 
     Updates vendor master information. Allowed for Procurement Executives/Managers only.
@@ -296,8 +208,6 @@ def update_vendor_service(
 
         raise PermissionDenied("Only Procurement Executives/Managers can edit vendor information.")
 
-
-
     legal_name = validate_legal_name(legal_name)
     trade_name = validate_no_html_or_script(trade_name, "Trade name")
     address = validate_no_html_or_script(address, "Address")
@@ -306,28 +216,16 @@ def update_vendor_service(
         phone = validate_optional_phone_number(phone)
 
     previous_state = {
-
         "legal_name": vendor.legal_name,
-
         "trade_name": vendor.trade_name,
-
         "email": vendor.email,
-
         "phone": vendor.phone,
-
         "address": vendor.address,
-
         "category": str(vendor.category_id),
-
         "bank_name": vendor.bank_name,
-
         "bank_account_number": vendor.bank_account_number,
-
         "bank_routing_code": vendor.bank_routing_code,
-
     }
-
-
 
     vendor.legal_name = legal_name
 
@@ -348,75 +246,40 @@ def update_vendor_service(
     vendor.bank_routing_code = bank_routing_code
 
     vendor.save(
-
         update_fields=[
-
             "legal_name",
-
             "trade_name",
-
             "email",
-
             "phone",
-
             "address",
-
             "category",
-
             "bank_name",
-
             "bank_account_number",
-
             "bank_routing_code",
-
             "updated_at",
-
         ]
-
     )
 
-
-
     create_audit_log_service(
-
         actor=actor,
-
         action=AuditLog.ACTION_UPDATE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state=previous_state,
-
         new_state={
-
             "legal_name": vendor.legal_name,
-
             "trade_name": vendor.trade_name,
-
             "email": vendor.email,
-
             "phone": vendor.phone,
-
             "address": vendor.address,
-
             "category": str(vendor.category_id),
-
             "bank_name": vendor.bank_name,
-
             "bank_account_number": vendor.bank_account_number,
-
             "bank_routing_code": vendor.bank_routing_code,
-
         },
-
     )
 
     return vendor
-
-
-
 
 
 # Statuses that are safe to delete (no workflow impact)
@@ -424,13 +287,8 @@ def update_vendor_service(
 _DELETABLE_STATUSES = {Vendor.STATUS_DRAFT, Vendor.STATUS_REJECTED}
 
 
-
-
-
 @transaction.atomic
-
 def delete_vendor_service(*, vendor: Vendor, actor: User) -> None:
-
     """
 
     Permanently deletes a vendor record. Only allowed for DRAFT or REJECTED vendors
@@ -443,43 +301,28 @@ def delete_vendor_service(*, vendor: Vendor, actor: User) -> None:
 
         raise PermissionDenied("Only Procurement Executives/Managers can delete vendor records.")
 
-
-
     if vendor.status not in _DELETABLE_STATUSES:
 
         raise ValidationError(
-
             f"Only DRAFT or REJECTED vendors can be deleted. "
-
             f"'{vendor.vendor_number}' is currently {vendor.get_status_display()}."
-
         )
-
-
 
     # Block deletion if there are any linked POs or sourcing invitations
 
     from apps.orders.models import PurchaseOrder  # local import to avoid circular
 
-
-
     if PurchaseOrder.objects.filter(vendor=vendor).exists():
 
         raise ValidationError(
-
             f"Cannot delete '{vendor.vendor_number}': purchase orders are linked to this vendor."
-
         )
 
     if vendor.bid_invitations.exists():
 
         raise ValidationError(
-
             f"Cannot delete '{vendor.vendor_number}': sourcing invitations are linked to this vendor."
-
         )
-
-
 
     # Portal logins: users.vendor is SET_NULL, which would leave a live account with no vendor.
 
@@ -495,42 +338,24 @@ def delete_vendor_service(*, vendor: Vendor, actor: User) -> None:
 
     dispatch_count = vendor.credential_dispatches.count()
 
-
-
     # Write audit log BEFORE deletion so the record is preserved
 
     create_audit_log_service(
-
         actor=actor,
-
         action=AuditLog.ACTION_DELETE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state={
-
             "vendor_number": vendor.vendor_number,
-
             "legal_name": vendor.legal_name,
-
             "status": vendor.status,
-
             "email": vendor.email,
-
         },
-
         new_state={
-
             "deleted": True,
-
             "credential_dispatches_removed": dispatch_count,
-
             "portal_users_deactivated": [u.email for u in vendor_users],
-
         },
-
     )
 
     # Delete dispatches and vendor first. If vendor.delete() raises ProtectedError the
@@ -545,18 +370,13 @@ def delete_vendor_service(*, vendor: Vendor, actor: User) -> None:
 
     if vendor_user_ids:
 
-        User.objects.filter(id__in=vendor_user_ids).update(is_active=False, must_change_password=True)
-
-
-
-
-
+        User.objects.filter(id__in=vendor_user_ids).update(
+            is_active=False, must_change_password=True
+        )
 
 
 @transaction.atomic
-
 def submit_vendor_kyc_service(*, vendor: Vendor, user: User) -> Vendor:
-
     """
 
     Transitions Vendor state from DRAFT or CHANGES_REQUIRED to SUBMITTED.
@@ -566,22 +386,14 @@ def submit_vendor_kyc_service(*, vendor: Vendor, user: User) -> Vendor:
     if vendor.status not in (Vendor.STATUS_DRAFT, Vendor.STATUS_CHANGES_REQUIRED):
 
         raise ValidationError(
-
             f"Cannot submit vendor in status '{vendor.status}'. Must be DRAFT or CHANGES_REQUIRED."
-
         )
-
-
 
     if not vendor.documents.exists():
 
         raise ValidationError(
-
             "At least one KYC document must be uploaded before submitting registration."
-
         )
-
-
 
     previous_status = vendor.status
 
@@ -589,34 +401,20 @@ def submit_vendor_kyc_service(*, vendor: Vendor, user: User) -> Vendor:
 
     vendor.save(update_fields=["status", "updated_at"])
 
-
-
     AuditLog.objects.create(
-
         actor=user,
-
         action=AuditLog.ACTION_UPDATE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state={"status": previous_status},
-
         new_state={"status": vendor.status},
-
     )
 
     return vendor
 
 
-
-
-
 @transaction.atomic
-
 def start_kyc_review_service(*, vendor: Vendor, reviewer: User) -> Vendor:
-
     """
 
     Transitions Vendor state to KYC_REVIEW.
@@ -626,12 +424,8 @@ def start_kyc_review_service(*, vendor: Vendor, reviewer: User) -> Vendor:
     if vendor.status != Vendor.STATUS_SUBMITTED:
 
         raise ValidationError(
-
             f"Cannot start KYC review for vendor in status '{vendor.status}'. Must be SUBMITTED."
-
         )
-
-
 
     previous_status = vendor.status
 
@@ -639,100 +433,60 @@ def start_kyc_review_service(*, vendor: Vendor, reviewer: User) -> Vendor:
 
     vendor.save(update_fields=["status", "updated_at"])
 
-
-
     AuditLog.objects.create(
-
         actor=reviewer,
-
         action=AuditLog.ACTION_UPDATE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state={"status": previous_status},
-
         new_state={"status": vendor.status},
-
     )
 
     return vendor
 
 
-
-
-
 KYC_DOC_REVIEWABLE_STATUSES = (Vendor.STATUS_SUBMITTED, Vendor.STATUS_KYC_REVIEW)
 
 
-
-
-
 def _lock_reviewable_document(document: VendorDocument, reviewer: User) -> VendorDocument:
-
     """Row-locks the document and checks reviewer authority and vendor state."""
 
     from .permissions import can_review_kyc
-
-
 
     if not can_review_kyc(reviewer):
 
         raise PermissionDenied("Your role is not authorised to review KYC documents.")
 
     document = (
-
         VendorDocument.objects.select_for_update().select_related("vendor").get(pk=document.pk)
-
     )
 
     if document.vendor.status not in KYC_DOC_REVIEWABLE_STATUSES:
 
         raise ValidationError(
-
             "KYC documents can only be reviewed after the vendor has submitted them "
-
             f"(vendor status is {document.vendor.get_status_display()})."
-
         )
 
     if document.review_status != VendorDocument.REVIEW_PENDING:
 
         raise ValidationError(
-
             f"Document has already been reviewed ({document.get_review_status_display()})."
-
         )
 
     return document
 
 
-
-
-
-
-
 @transaction.atomic
-
 def verify_vendor_document_decision_service(
-
     *,
-
     document: VendorDocument = None,
-
     document_id=None,
-
     reviewer: User,
-
     decision: str,
-
     notes: str = "",
-
     reviewer_notes: str = "",
-
 ) -> VendorDocument:
-
     """
 
     Records a document-level decision by Legal Manager or Super Admin:
@@ -759,45 +513,29 @@ def verify_vendor_document_decision_service(
 
     document = _lock_reviewable_document(document, reviewer)
 
-
-
     if not can_legal_verify_vendor(reviewer) and not can_operate_governance(reviewer):
 
         raise PermissionDenied("You do not have permission to verify or review KYC documents.")
 
-
-
     resolved_notes = (notes or reviewer_notes or "").strip()
 
     valid_decisions = {
-
         "VERIFY": (VendorDocument.STATUS_VERIFIED, AuditLog.ACTION_VERIFY),
-
         "REJECT": (VendorDocument.STATUS_REJECTED, AuditLog.ACTION_REJECT),
-
         "REQUEST_CORRECTION": (VendorDocument.STATUS_CHANGES_REQUIRED, AuditLog.ACTION_UPDATE),
-
     }
 
     if decision not in valid_decisions:
 
         raise ValidationError(
-
             f"Invalid decision '{decision}'. Must be one of: {list(valid_decisions.keys())}"
-
         )
-
-
 
     if decision in ["REJECT", "REQUEST_CORRECTION"] and not resolved_notes:
 
         raise ValidationError(
-
             "Reviewer notes are mandatory when rejecting or requesting corrections on a document."
-
         )
-
-
 
     new_status, audit_action = valid_decisions[decision]
 
@@ -806,8 +544,6 @@ def verify_vendor_document_decision_service(
     previous_is_verified = document.is_verified
 
     previous_review_status = document.review_status
-
-
 
     now = timezone.now()
 
@@ -838,67 +574,36 @@ def verify_vendor_document_decision_service(
     document.review_notes = resolved_notes
 
     document.save(
-
         update_fields=[
-
             "status",
-
             "is_verified",
-
             "verified_by",
-
             "verified_at",
-
             "reviewed_at",
-
             "review_status",
-
             "review_notes",
-
             "reviewer_notes",
-
             "review_notes",
-
             "review_status",
-
             "reviewed_at",
-
             "updated_at",
-
         ]
-
     )
-
-
 
     VendorDocumentReviewHistory.objects.create(
-
         document=document,
-
         reviewer=reviewer,
-
         action=decision,
-
         notes=resolved_notes,
-
         previous_status=previous_status,
-
         new_status=new_status,
-
     )
 
-
-
     create_audit_log_service(
-
         actor=reviewer,
-
         action=audit_action,
-
         target_model="VendorDocument",
-
         target_object_id=str(document.id),
-
         previous_state={
             "status": previous_status,
             "review_status": previous_review_status,
@@ -914,10 +619,7 @@ def verify_vendor_document_decision_service(
             "notes": resolved_notes,
             "vendor": document.vendor.legal_name,
         },
-
     )
-
-
 
     vendor = document.vendor
 
@@ -934,33 +636,19 @@ def verify_vendor_document_decision_service(
         vendor.save(update_fields=["is_event_eligible", "event_eligibility_status", "updated_at"])
 
         create_audit_log_service(
-
             actor=reviewer,
-
             action=AuditLog.ACTION_UPDATE,
-
             target_model="Vendor",
-
             target_object_id=str(vendor.id),
-
             previous_state={
-
                 "is_event_eligible": True,
-
                 "event_eligibility_status": previous_eligibility,
-
             },
-
             new_state={
-
                 "is_event_eligible": False,
-
                 "event_eligibility_status": Vendor.ELIGIBILITY_INELIGIBLE,
-
                 "reason": f"Document compliance failure ({document.title} marked {new_status})",
-
             },
-
         )
 
     elif (
@@ -977,53 +665,30 @@ def verify_vendor_document_decision_service(
         vendor.save(update_fields=["is_event_eligible", "event_eligibility_status", "updated_at"])
 
         create_audit_log_service(
-
             actor=reviewer,
-
             action=AuditLog.ACTION_UPDATE,
-
             target_model="Vendor",
-
             target_object_id=str(vendor.id),
-
             previous_state={
-
                 "is_event_eligible": False,
-
                 "event_eligibility_status": previous_eligibility,
-
             },
-
             new_state={
-
                 "is_event_eligible": True,
-
                 "event_eligibility_status": Vendor.ELIGIBILITY_ELIGIBLE,
-
                 "reason": "All KYC compliance documents verified and valid; eligibility reinstated",
-
             },
-
         )
 
         notify_vendor_users(
-
             vendor=vendor,
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title="Event Participation Eligibility Restored",
-
             message=(
-
                 f"All mandatory KYC documents for {vendor.legal_name} have been reviewed and verified. "
-
                 "Your event participation eligibility has been restored."
-
             ),
-
             target_url="/vendor/documents/",
-
         )
 
         pe_user = vendor.created_by
@@ -1031,77 +696,43 @@ def verify_vendor_document_decision_service(
         if pe_user and pe_user.is_active:
 
             notify_users(
-
                 users=[pe_user],
-
                 notification_type=Notification.TYPE_KYC_REQUEST,
-
                 title=f"Vendor Reinstated: {vendor.legal_name} is Event-Eligible",
-
                 message=(
-
                     f"Replacement/renewed KYC documents for vendor '{vendor.legal_name}' have been verified by Legal. "
-
                     "Event eligibility has been restored."
-
                 ),
-
                 target_url=f"/vendors/{vendor.id}/",
-
             )
-
-
 
     if decision in ["REJECT", "REQUEST_CORRECTION"]:
 
         notif_title = (
-
             f"KYC Document Rejected: {document.title}"
-
             if decision == "REJECT"
-
             else f"KYC Document Feedback: {document.title}"
-
         )
 
         notify_vendor_users(
-
             vendor=vendor,
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title=notif_title,
-
             message=(
-
                 f"Document '{document.title}' ({document.get_document_type_display()}) status: "
-
                 f"{document.get_status_display()}. Reviewer feedback: {document.reviewer_notes}. "
-
                 "Please upload a corrected or replacement document in your vendor portal."
-
             ),
-
             target_url="/vendor/documents/",
-
         )
-
-
 
     return document
 
 
-
-
-
 @transaction.atomic
-
 def verify_vendor_document_service(
-
     *, document: VendorDocument, verifier: User, notes: str = ""
-
 ) -> VendorDocument:
-
     """Marks a KYC document as verified (delegates to verify_vendor_document_decision_service)."""
 
     if document.is_verified:
@@ -1109,29 +740,17 @@ def verify_vendor_document_service(
         raise ValidationError("Document is already verified.")
 
     return verify_vendor_document_decision_service(
-
         document=document,
-
         reviewer=verifier,
-
         decision="VERIFY",
-
         notes=notes or "Verified by governance reviewer.",
-
     )
 
 
-
-
-
 @transaction.atomic
-
 def reject_vendor_document_service(
-
     *, document: VendorDocument, reviewer: User, reason: str
-
 ) -> VendorDocument:
-
     """Rejects a pending KYC document with a mandatory reason (delegates to verify_vendor_document_decision_service)."""
 
     reason = (reason or "").strip()
@@ -1141,25 +760,15 @@ def reject_vendor_document_service(
         raise ValidationError("A reason is required to reject a document.")
 
     return verify_vendor_document_decision_service(
-
         document=document,
-
         reviewer=reviewer,
-
         decision="REJECT",
-
         notes=reason,
-
     )
 
 
-
-
-
 @transaction.atomic
-
 def approve_vendor_service(*, vendor: Vendor, manager: User, notes: str = "") -> Vendor:
-
     """
 
     Activates a vendor (SUBMITTED / KYC_REVIEW -> ACTIVE). Only Procurement/Admin roles may
@@ -1174,8 +783,6 @@ def approve_vendor_service(*, vendor: Vendor, manager: User, notes: str = "") ->
 
     from .permissions import can_operate_governance
     from .selectors import get_vendor_kyc_summary
-
-
 
     if not can_operate_governance(manager):
 
@@ -1193,8 +800,6 @@ def approve_vendor_service(*, vendor: Vendor, manager: User, notes: str = "") ->
 
         raise ValidationError("Cannot activate vendor: " + " ".join(summary["blockers"]))
 
-
-
     previous_status = vendor.status
 
     vendor.status = Vendor.STATUS_ACTIVE
@@ -1206,153 +811,84 @@ def approve_vendor_service(*, vendor: Vendor, manager: User, notes: str = "") ->
     vendor.event_eligibility_status = Vendor.ELIGIBILITY_ELIGIBLE
 
     vendor.save(
-
         update_fields=[
-
             "status",
-
             "status_notes",
-
             "is_event_eligible",
-
             "event_eligibility_status",
-
             "updated_at",
-
         ]
-
     )
 
-
-
     create_audit_log_service(
-
         actor=manager,
-
         action=AuditLog.ACTION_APPROVE,
-
         target_model="Vendor",
-
         target_object_id=vendor.id,
-
         previous_state={"status": previous_status},
-
         new_state={
-
             "status": vendor.status,
-
             "notes": notes,
-
             "documents_verified": summary["documents_verified"],
-
         },
-
     )
 
     notify_vendor_users(
-
         vendor=vendor,
-
         notification_type=Notification.TYPE_KYC_REQUEST,
-
         title="Your vendor account is now active",
-
         message=(notes or "KYC approved.")[:500],
-
         target_url="/vendor/",
-
     )
 
     return vendor
 
 
-
-
-
 # (from_status, to_status) -> capability required. Anything not listed is an invalid transition.
 
 VENDOR_GOVERNANCE_TRANSITIONS = {
-
     # Active & On Hold
-
     (Vendor.STATUS_ACTIVE, Vendor.STATUS_ON_HOLD): "operate",
-
     (Vendor.STATUS_ON_HOLD, Vendor.STATUS_ACTIVE): "operate",
-
     (Vendor.STATUS_ACTIVE, Vendor.STATUS_SUSPENDED): "suspend",
-
     (Vendor.STATUS_ON_HOLD, Vendor.STATUS_SUSPENDED): "suspend",
-
     # Suspended Transitions
-
     (Vendor.STATUS_SUSPENDED, Vendor.STATUS_ACTIVE): "suspend",
-
     (Vendor.STATUS_SUSPENDED, Vendor.STATUS_ON_HOLD): "suspend",
-
     # KYC Review & Changes Required
-
     (Vendor.STATUS_SUBMITTED, Vendor.STATUS_REJECTED): "operate",
-
     (Vendor.STATUS_KYC_REVIEW, Vendor.STATUS_REJECTED): "operate",
-
     (Vendor.STATUS_SUBMITTED, Vendor.STATUS_CHANGES_REQUIRED): "operate",
-
     (Vendor.STATUS_KYC_REVIEW, Vendor.STATUS_CHANGES_REQUIRED): "operate",
-
     (Vendor.STATUS_CHANGES_REQUIRED, Vendor.STATUS_REJECTED): "operate",
-
-    (Vendor.STATUS_DRAFT, Vendor.STATUS_REJECTED): "operate",
-
     # Manager Direct Suspension / Blacklist from any status
     (Vendor.STATUS_DRAFT, Vendor.STATUS_SUSPENDED): "suspend",
-    (Vendor.STATUS_DRAFT, Vendor.STATUS_ON_HOLD): "operate",
     (Vendor.STATUS_SUSPENDED, Vendor.STATUS_DRAFT): "suspend",
     (Vendor.STATUS_SUBMITTED, Vendor.STATUS_SUSPENDED): "suspend",
-
     (Vendor.STATUS_KYC_REVIEW, Vendor.STATUS_SUSPENDED): "suspend",
-
     (Vendor.STATUS_CHANGES_REQUIRED, Vendor.STATUS_SUSPENDED): "suspend",
-
     (Vendor.STATUS_REJECTED, Vendor.STATUS_SUSPENDED): "suspend",
-
 }
 
 
-
-
-
 def allowed_governance_transitions(vendor: Vendor, user: User) -> list:
-
     """Target statuses the given user may move this vendor to (drives the UI and the API)."""
 
     from .permissions import can_operate_governance, can_suspend_vendor
 
-
-
     checks = {"operate": can_operate_governance(user), "suspend": can_suspend_vendor(user)}
 
     return [
-
         to_status
-
         for (from_status, to_status), capability in VENDOR_GOVERNANCE_TRANSITIONS.items()
-
         if from_status == vendor.status and checks[capability]
-
     ]
 
 
-
-
-
 @transaction.atomic
-
 def set_vendor_status_governance_service(
-
     *, vendor: Vendor, actor: User, new_status: str, notes: str
-
 ) -> Vendor:
-
     """
 
     Governance status change (hold / release / suspend / reinstate / reject) through the
@@ -1367,8 +903,6 @@ def set_vendor_status_governance_service(
 
     from .permissions import can_operate_governance, can_suspend_vendor
     from .selectors import get_vendor_open_transactions
-
-
 
     Vendor.objects.select_for_update().filter(pk=vendor.pk).first()
 
@@ -1394,31 +928,23 @@ def set_vendor_status_governance_service(
 
         from .permissions import can_review_kyc
 
-
-
         allowed = can_review_kyc(actor)
 
     else:
 
         allowed = (
-
             can_suspend_vendor(actor) if capability == "suspend" else can_operate_governance(actor)
-
         )
 
     if not allowed:
 
         raise PermissionDenied(
-
             "Your role is not authorised to perform this vendor governance action."
-
         )
 
     if not (notes or "").strip():
 
         raise ValidationError("A governance reason / note is required.")
-
-
 
     exposure = get_vendor_open_transactions(vendor)["summary"]
 
@@ -1428,11 +954,29 @@ def set_vendor_status_governance_service(
 
     vendor.status_notes = notes.strip()
 
-
     if new_status == Vendor.STATUS_SUSPENDED:
         vendor.is_event_eligible = False
         vendor.event_eligibility_status = Vendor.ELIGIBILITY_SUSPENDED
-    elif new_status in (Vendor.STATUS_ON_HOLD, Vendor.STATUS_REJECTED, Vendor.STATUS_CHANGES_REQUIRED):
+        # Revoke open, unresponded event invitations upon suspension
+        try:
+            from apps.sourcing.models import BidInvite, SourcingEvent
+
+            BidInvite.objects.filter(
+                vendor=vendor,
+                event__status__in=[
+                    SourcingEvent.STATUS_DRAFT,
+                    SourcingEvent.STATUS_PUBLISHED,
+                    SourcingEvent.STATUS_BID_WINDOW,
+                ],
+                is_responded=False,
+            ).delete()
+        except Exception:
+            pass
+    elif new_status in (
+        Vendor.STATUS_ON_HOLD,
+        Vendor.STATUS_REJECTED,
+        Vendor.STATUS_CHANGES_REQUIRED,
+    ):
         vendor.is_event_eligible = False
         vendor.event_eligibility_status = Vendor.ELIGIBILITY_INELIGIBLE
     elif new_status == Vendor.STATUS_ACTIVE:
@@ -1445,76 +989,63 @@ def set_vendor_status_governance_service(
                 vendor.is_event_eligible = True
                 vendor.event_eligibility_status = Vendor.ELIGIBILITY_ELIGIBLE
 
-    vendor.save(update_fields=["status", "status_notes", "is_event_eligible", "event_eligibility_status", "updated_at"])
-
-
-
+    vendor.save(
+        update_fields=[
+            "status",
+            "status_notes",
+            "is_event_eligible",
+            "event_eligibility_status",
+            "updated_at",
+        ]
+    )
 
     create_audit_log_service(
-
         actor=actor,
-
         action=(
             AuditLog.ACTION_APPROVE
-            if new_status == Vendor.STATUS_ACTIVE
+            if (
+                new_status == Vendor.STATUS_ACTIVE
+                and previous_status
+                in [
+                    Vendor.STATUS_SUBMITTED,
+                    Vendor.STATUS_KYC_REVIEW,
+                    Vendor.STATUS_CHANGES_REQUIRED,
+                ]
+            )
             else (
                 AuditLog.ACTION_REJECT
                 if new_status == Vendor.STATUS_REJECTED
                 else AuditLog.ACTION_UPDATE
             )
         ),
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state={"status": previous_status},
-
         new_state={
-
             "status": vendor.status,
-
             "notes": vendor.status_notes,
-
             "open_transactions_at_change": exposure,
-
         },
-
     )
 
     notify_vendor_users(
-
         vendor=vendor,
-
         notification_type=Notification.TYPE_KYC_REQUEST,
-
         title=f"Vendor status changed to {vendor.get_status_display()}",
-
         message=vendor.status_notes[:500],
-
         target_url="/vendor/profile/",
-
     )
 
     return vendor
 
 
-
-
-
 @transaction.atomic
-
 def record_vendor_risk_assessment_service(
-
     *, vendor: Vendor, assessor: User, risk_level: str, risk_flags: list, notes: str
-
 ) -> VendorRiskRecord:
-
     """Appends a new risk assessment (risk history is never overwritten)."""
 
     from .permissions import can_operate_governance
-
-
 
     if not can_operate_governance(assessor):
 
@@ -1540,88 +1071,52 @@ def record_vendor_risk_assessment_service(
 
         raise ValidationError("Assessment notes are required.")
 
-
-
     previous = vendor.risk_records.order_by("-created_at").first()
 
     record = VendorRiskRecord.objects.create(
-
         vendor=vendor,
-
         risk_level=risk_level,
-
         risk_flags=risk_flags,
-
         assessment_notes=notes.strip(),
-
         assessed_by=assessor,
-
         created_by=assessor,
-
     )
 
     if previous and record.created_at <= previous.created_at:
 
         VendorRiskRecord.objects.filter(pk=record.pk).update(
-
             created_at=previous.created_at + timedelta(milliseconds=10)
-
         )
 
         record.refresh_from_db()
 
     create_audit_log_service(
-
         actor=assessor,
-
         action=AuditLog.ACTION_CREATE,
-
         target_model="VendorRiskRecord",
-
         target_object_id=record.id,
-
         previous_state=(
-
             {"risk_level": previous.risk_level, "risk_flags": previous.risk_flags}
-
             if previous
-
             else None
-
         ),
-
         new_state={
-
             "vendor": vendor.legal_name,
-
             "risk_level": record.risk_level,
-
             "risk_flags": record.risk_flags,
-
         },
-
     )
 
     return record
 
 
-
-
-
 @transaction.atomic
-
 def update_vendor_profile_service(
-
     *,
-
     vendor: Vendor,
-
     user: User,
-
     data: dict,
-
 ) -> Vendor:
-
     """
 
     Vendor self-service profile update: updates trade name, address, phone, banking info, and tax fields.
@@ -1633,38 +1128,21 @@ def update_vendor_profile_service(
     if vendor.status == Vendor.STATUS_SUSPENDED:
 
         raise ValidationError(
-
             f"Vendor '{vendor.legal_name}' is suspended. Self-service updates are frozen."
-
         )
 
-
-
     previous_state = {
-
         "trade_name": vendor.trade_name,
-
         "address": vendor.address,
-
         "phone": vendor.phone,
-
         "bank_name": vendor.bank_name,
-
         "bank_account_number": vendor.bank_account_number,
-
         "bank_routing_code": vendor.bank_routing_code,
-
         "pan_number": vendor.pan_number,
-
         "gstin": vendor.gstin,
-
     }
 
-
-
     update_fields = ["updated_at"]
-
-
 
     if "trade_name" in data:
 
@@ -1702,8 +1180,6 @@ def update_vendor_profile_service(
 
         update_fields.append("bank_routing_code")
 
-
-
     if "pan_number" in data or "gstin" in data:
 
         new_pan = normalize_tax_identifier(data.get("pan_number", vendor.pan_number))
@@ -1722,8 +1198,6 @@ def update_vendor_profile_service(
 
             validate_pan_gstin_consistency(new_pan, new_gstin)
 
-
-
         if "pan_number" in data:
 
             vendor.pan_number = new_pan
@@ -1736,50 +1210,27 @@ def update_vendor_profile_service(
 
             update_fields.append("gstin")
 
-
-
     vendor.save(update_fields=list(set(update_fields)))
 
-
-
     AuditLog.objects.create(
-
         actor=user,
-
         action=AuditLog.ACTION_UPDATE,
-
         target_model="Vendor",
-
         target_object_id=str(vendor.id),
-
         previous_state=previous_state,
-
         new_state={
-
             "trade_name": vendor.trade_name,
-
             "address": vendor.address,
-
             "phone": vendor.phone,
-
             "bank_name": vendor.bank_name,
-
             "bank_account_number": vendor.bank_account_number,
-
             "bank_routing_code": vendor.bank_routing_code,
-
             "pan_number": vendor.pan_number,
-
             "gstin": vendor.gstin,
-
         },
-
     )
 
     return vendor
-
-
-
 
 
 MAX_VENDOR_DOCUMENT_COUNT = 25
@@ -1787,33 +1238,18 @@ MAX_VENDOR_DOCUMENT_COUNT = 25
 MAX_VENDOR_STORAGE_BYTES = 50 * 1024 * 1024  # 50MB
 
 
-
-
-
 @transaction.atomic
-
 def upload_vendor_document_service(
-
     *,
-
     vendor: Vendor,
-
     user: User,
-
     file,
-
     document_type: str,
-
     title: str = "",
-
     expiry_date=None,
-
     replaces_document: VendorDocument = None,
-
     replaces_document_id=None,
-
 ) -> VendorDocument:
-
     """
 
     Uploads a KYC or compliance document for a vendor with:
@@ -1840,21 +1276,15 @@ def upload_vendor_document_service(
 
     check_upload_rate_limit(rate_limit_key, max_requests=10, window_seconds=60)
 
-
-
     # 2. Document type validation
 
     if document_type not in dict(VendorDocument.DOC_TYPE_CHOICES):
 
         raise ValidationError(f"Invalid document type '{document_type}'.")
 
-
-
     # 3. File content & format validation
 
     validate_file_upload(file)
-
-
 
     # 4. Concurrency-safe quota enforcement via select_for_update()
 
@@ -1862,19 +1292,12 @@ def upload_vendor_document_service(
 
     existing_docs = list(locked_vendor.documents.all())
 
-
-
     if len(existing_docs) >= MAX_VENDOR_DOCUMENT_COUNT:
 
         raise ValidationError(
-
             f"Maximum document quota reached ({MAX_VENDOR_DOCUMENT_COUNT} documents). "
-
             "Please remove obsolete documents or contact procurement."
-
         )
-
-
 
     current_storage = 0
     for d in existing_docs:
@@ -1891,44 +1314,27 @@ def upload_vendor_document_service(
         max_mb = MAX_VENDOR_STORAGE_BYTES // (1024 * 1024)
 
         raise ValidationError(
-
             f"Vendor storage quota exceeded (maximum {max_mb}MB across all KYC documents). "
-
             "Please contact procurement if you require additional quota."
-
         )
-
-
 
     if not title or not title.strip():
 
         title = getattr(file, "name", "Vendor Document")
 
-
-
     if not replaces_document and replaces_document_id:
 
         replaces_document = VendorDocument.objects.filter(
-
             pk=replaces_document_id, vendor=vendor
-
         ).first()
-
-
 
     if not replaces_document:
 
         replaces_document = (
-
             VendorDocument.objects.filter(vendor=vendor, document_type=document_type)
-
             .order_by("-created_at")
-
             .first()
-
         )
-
-
 
     version = 1
 
@@ -1936,68 +1342,36 @@ def upload_vendor_document_service(
 
         version = (replaces_document.version or 1) + 1
 
-
-
     doc = VendorDocument.objects.create(
-
         vendor=locked_vendor,
-
         document_type=document_type,
-
         title=title.strip(),
-
         file=file,
-
         expiry_date=expiry_date,
-
         status=VendorDocument.STATUS_PENDING,
-
         is_verified=False,
-
         version=version,
-
         replaces_document=replaces_document,
-
     )
 
-
-
     AuditLog.objects.create(
-
         actor=user,
-
         action=AuditLog.ACTION_CREATE,
-
         target_model="VendorDocument",
-
         target_object_id=str(doc.id),
-
         new_state={
-
             "vendor": locked_vendor.legal_name,
-
             "document_type": doc.document_type,
-
             "title": doc.title,
-
             "version": version,
-
             "replaces_document_id": str(replaces_document.id) if replaces_document else None,
-
         },
-
     )
 
     return doc
 
 
-
-
-
 CREDENTIAL_ISSUE_BLOCKED = {Vendor.STATUS_SUSPENDED, Vendor.STATUS_REJECTED}
-
-
-
 
 
 def _generate_temporary_password(length: int = 14) -> str:
@@ -2009,19 +1383,12 @@ def _generate_temporary_password(length: int = 14) -> str:
         pwd = "".join(secrets.choice(alphabet) for _ in range(length))
 
         if (
-
             any(c.islower() for c in pwd)
-
             and any(c.isupper() for c in pwd)
-
             and any(c.isdigit() for c in pwd)
-
         ):
 
             return pwd
-
-
-
 
 
 def _credentials_email_body(*, vendor: Vendor, email: str, password: str) -> str:
@@ -2029,48 +1396,31 @@ def _credentials_email_body(*, vendor: Vendor, email: str, password: str) -> str
     links = "\n".join(f"  - {url}" for url in settings.VENDOR_PORTAL_LOGIN_URLS)
 
     lines = [
-
         f"Dear {vendor.legal_name},",
-
         "",
-
         "You have been registered as a supplier on ProcureSphere 360.",
-
         "",
-
         f"Vendor number: {vendor.vendor_number}",
-
         f"Login ID: {email}",
-
         f"Temporary password: {password}",
-
         "",
-
         "Sign in here:",
-
         links,
-
         "",
-
         "You will be asked to set your own password at first login. After that, complete",
-
         "your KYC details and upload the requested documents for review.",
-
         "",
-
         "If you did not expect this email, please ignore it and contact the procurement team.",
-
     ]
 
     return "\n".join(lines) + "\n"
 
 
-
-
-
 def is_transient_error(exc: Exception) -> bool:
     """Classifies whether an email delivery failure is transient (retriable)."""
-    if isinstance(exc, (socket.timeout, TimeoutError, ConnectionResetError, ConnectionRefusedError)):
+    if isinstance(
+        exc, (socket.timeout, TimeoutError, ConnectionResetError, ConnectionRefusedError)
+    ):
         return True
     if requests is not None:
         if isinstance(exc, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
@@ -2091,18 +1441,41 @@ def is_transient_error(exc: Exception) -> bool:
 
     err_str = str(exc).lower()
     permanent_patterns = [
-        "invalid", "syntax error", "bad request", "400", "401", "403", "404",
-        "no such user", "mailbox unavailable", "550", "authentication failed",
-        "not allowed", "permanent rejection",
+        "invalid",
+        "syntax error",
+        "bad request",
+        "400",
+        "401",
+        "403",
+        "404",
+        "no such user",
+        "mailbox unavailable",
+        "550",
+        "authentication failed",
+        "not allowed",
+        "permanent rejection",
     ]
     for pp in permanent_patterns:
         if pp in err_str:
             return False
     transient_patterns = [
-        "timeout", "timed out", "connection reset", "connection refused",
-        "rate limit", "too many requests", "429", "500", "502", "503", "504",
-        "smtp down", "temporary", "service unavailable", "try again",
-        "connection lost", "broken pipe",
+        "timeout",
+        "timed out",
+        "connection reset",
+        "connection refused",
+        "rate limit",
+        "too many requests",
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "smtp down",
+        "temporary",
+        "service unavailable",
+        "try again",
+        "connection lost",
+        "broken pipe",
     ]
     for tp in transient_patterns:
         if tp in err_str:
@@ -2150,9 +1523,13 @@ def _dispatch_credential_email_attempt(
         )
         if not response.ok:
             if response.status_code == 429:
-                raise RuntimeError(f"Brevo API rate limit exceeded ({response.status_code}): {response.text[:250]}")
+                raise RuntimeError(
+                    f"Brevo API rate limit exceeded ({response.status_code}): {response.text[:250]}"
+                )
             elif response.status_code >= 500:
-                raise RuntimeError(f"Brevo API temporary server error ({response.status_code}): {response.text[:250]}")
+                raise RuntimeError(
+                    f"Brevo API temporary server error ({response.status_code}): {response.text[:250]}"
+                )
             else:
                 raise RuntimeError(f"Brevo API error {response.status_code}: {response.text[:250]}")
     else:
@@ -2211,7 +1588,9 @@ def issue_vendor_credentials_service(
         if cached_id:
             cached_dispatch = VendorCredentialDispatch.objects.filter(id=cached_id).first()
             if cached_dispatch:
-                logger.info("Idempotent credential dispatch request satisfied for key %s", idempotency_key)
+                logger.info(
+                    "Idempotent credential dispatch request satisfied for key %s", idempotency_key
+                )
                 return cached_dispatch
 
     # 2. Duplicate Prevention: Check in-flight retries
@@ -2364,7 +1743,9 @@ def issue_vendor_credentials_service(
     for attempt in range(1, max_attempts + 1):
         if attempt > 1:
             dispatch.status = VendorCredentialDispatch.STATUS_RETRYING
-            dispatch.error = f"Retrying attempt {attempt}/{max_attempts} after error: {last_error}"[:500]
+            dispatch.error = f"Retrying attempt {attempt}/{max_attempts} after error: {last_error}"[
+                :500
+            ]
             dispatch.save(update_fields=["status", "error", "updated_at"])
             delay = backoff_base * (2 ** (attempt - 2))
             if delay > 0:
@@ -2386,7 +1767,10 @@ def issue_vendor_credentials_service(
             attempt_history.append(f"Attempt {attempt}: {str(exc)[:200]}")
             logger.warning(
                 "Vendor credential email attempt %d/%d failed for %s: %s",
-                attempt, max_attempts, vendor.vendor_number, exc
+                attempt,
+                max_attempts,
+                vendor.vendor_number,
+                exc,
             )
             if not is_transient_error(exc):
                 logger.error("Permanent error encountered on attempt %d: %s", attempt, exc)
@@ -2415,7 +1799,9 @@ def issue_vendor_credentials_service(
         return dispatch
     else:
         dispatch.status = VendorCredentialDispatch.STATUS_FAILED
-        dispatch.error = " | ".join(attempt_history)[-500:] if attempt_history else str(last_error)[:500]
+        dispatch.error = (
+            " | ".join(attempt_history)[-500:] if attempt_history else str(last_error)[:500]
+        )
         dispatch.save(update_fields=["status", "error", "updated_at"])
         create_audit_log_service(
             actor=issued_by,
@@ -2450,10 +1836,7 @@ def process_brevo_webhook_event_service(
     event = str(event_data.get("event") or "").strip().lower()
     email = str(event_data.get("email") or "").strip().lower()
     reason = str(
-        event_data.get("reason")
-        or event_data.get("description")
-        or event_data.get("diag")
-        or ""
+        event_data.get("reason") or event_data.get("description") or event_data.get("diag") or ""
     ).strip()
 
     if not email:
@@ -2491,10 +1874,20 @@ def process_brevo_webhook_event_service(
                     "provider_event": event,
                 },
             )
-            logger.info("Vendor credential delivery confirmed for %s (dispatch %s)", email, dispatch.id)
+            logger.info(
+                "Vendor credential delivery confirmed for %s (dispatch %s)", email, dispatch.id
+            )
         return True, "Delivered", dispatch
 
-    elif event in ("hard_bounce", "soft_bounce", "blocked", "spam", "invalid_email", "error", "deferred"):
+    elif event in (
+        "hard_bounce",
+        "soft_bounce",
+        "blocked",
+        "spam",
+        "invalid_email",
+        "error",
+        "deferred",
+    ):
         dispatch.status = VendorCredentialDispatch.STATUS_FAILED
         dispatch.error = f"Provider event: {event}. Reason: {reason or 'undelivered'}"[:500]
         dispatch.save(update_fields=["status", "error", "updated_at"])
@@ -2515,22 +1908,19 @@ def process_brevo_webhook_event_service(
         )
         logger.warning(
             "Vendor credential email bounced/failed for %s (event: %s, reason: %s)",
-            email, event, reason
+            email,
+            event,
+            reason,
         )
         return True, f"Status updated to FAILED ({event})", dispatch
 
     return False, f"Unhandled webhook event: {event}", dispatch
 
 
-
 @transaction.atomic
-
 def legal_validate_vendor_credentials_service(
-
     *, dispatch_id: str | uuid.UUID, legal_user: User, notes: str = ""
-
 ) -> VendorCredentialDispatch:
-
     """
 
     Validates and approves the vendor credentials dispatch as Legal Manager.
@@ -2548,23 +1938,14 @@ def legal_validate_vendor_credentials_service(
     if not can_legal_verify_vendor(legal_user):
 
         raise PermissionDenied(
-
             "Permission Denied: Only Legal Managers and Super Admins can verify and approve vendor portal credentials."
-
         )
 
-
-
     dispatch = (
-
         VendorCredentialDispatch.objects.select_for_update()
-
         .select_related("vendor", "user")
-
         .filter(pk=dispatch_id)
-
         .first()
-
     )
 
     if not dispatch:
@@ -2588,7 +1969,10 @@ def legal_validate_vendor_credentials_service(
             legal_verification_status=VendorCredentialDispatch.LEGAL_STATUS_PENDING,
         )
 
-    if dispatch.legal_verification_status not in [VendorCredentialDispatch.LEGAL_STATUS_PENDING, "DOCUMENTS_PENDING"] and (dispatch.vendor.status == Vendor.STATUS_ACTIVE and dispatch.vendor.is_event_eligible):
+    if dispatch.legal_verification_status not in [
+        VendorCredentialDispatch.LEGAL_STATUS_PENDING,
+        "DOCUMENTS_PENDING",
+    ] and (dispatch.vendor.status == Vendor.STATUS_ACTIVE and dispatch.vendor.is_event_eligible):
         raise ValidationError(
             f"Only pending credential dispatches can be approved. Current status: {dispatch.legal_verification_status}."
         )
@@ -2596,25 +1980,15 @@ def legal_validate_vendor_credentials_service(
 
     user = dispatch.user
 
-
-
     if vendor.status in CREDENTIAL_ISSUE_BLOCKED or vendor.status in [
-
         Vendor.STATUS_SUSPENDED,
-
         Vendor.STATUS_REJECTED,
-
         Vendor.STATUS_ON_HOLD,
-
     ]:
 
         raise ValidationError(
-
             f"Cannot approve credentials for a {vendor.get_status_display()} vendor."
-
         )
-
-
 
     eval_result = ProvisionalKYCPolicy.evaluate_vendor_kyc_compliance(vendor)
 
@@ -2625,17 +1999,13 @@ def legal_validate_vendor_credentials_service(
         if eval_result.get("missing_mandatory_types"):
 
             reasons.append(
-
                 f"Missing mandatory documents: {', '.join(eval_result['missing_mandatory_types'])}"
-
             )
 
         if eval_result.get("unverified_mandatory_types"):
 
             reasons.append(
-
                 f"Unverified mandatory documents: {', '.join(eval_result['unverified_mandatory_types'])}"
-
             )
 
         if eval_result.get("expired_documents_count"):
@@ -2653,16 +2023,10 @@ def legal_validate_vendor_credentials_service(
         detail = "; ".join(reasons) if reasons else "Mandatory compliance criteria not met."
 
         raise ValidationError(
-
             f"Cannot approve vendor credentials: KYC compliance requirements not met. {detail}"
-
         )
 
-
-
     previous_dispatch_status = dispatch.legal_verification_status
-
-
 
     # Update dispatch verification record
 
@@ -2675,24 +2039,14 @@ def legal_validate_vendor_credentials_service(
     dispatch.legal_notes = (notes or "").strip()
 
     dispatch.save(
-
         update_fields=[
-
             "legal_verification_status",
-
             "legal_verified_by",
-
             "legal_verified_at",
-
             "legal_notes",
-
             "updated_at",
-
         ]
-
     )
-
-
 
     # Activate User
 
@@ -2702,22 +2056,15 @@ def legal_validate_vendor_credentials_service(
 
         user.save(update_fields=["is_active"])
 
-
-
     # Transition vendor to ACTIVE and ELIGIBLE if not suspended/blocked
 
     previous_vendor_status = vendor.status
 
     if vendor.status in [
-
         Vendor.STATUS_DRAFT,
-
         Vendor.STATUS_SUBMITTED,
-
         Vendor.STATUS_KYC_REVIEW,
-
         Vendor.STATUS_CHANGES_REQUIRED,
-
     ]:
 
         vendor.status = Vendor.STATUS_ACTIVE
@@ -2725,8 +2072,6 @@ def legal_validate_vendor_credentials_service(
         if notes:
 
             vendor.status_notes = notes.strip()
-
-
 
     vendor.is_event_eligible = True
 
@@ -2740,103 +2085,55 @@ def legal_validate_vendor_credentials_service(
 
         vendor.legal_approval_notes = notes.strip()
 
-
-
     vendor.save(
-
         update_fields=[
-
             "status",
-
             "status_notes",
-
             "is_event_eligible",
-
             "event_eligibility_status",
-
             "legal_approved_by",
-
             "legal_approved_at",
-
             "legal_approval_notes",
-
             "updated_at",
-
         ]
-
     )
-
-
 
     # Audit trail
 
     create_audit_log_service(
-
         actor=legal_user,
-
         action=AuditLog.ACTION_APPROVE,
-
         target_model="VendorCredentialDispatch",
-
         target_object_id=str(dispatch.id),
-
         previous_state={
-
             "legal_verification_status": previous_dispatch_status,
-
             "vendor_status": previous_vendor_status,
-
             "user_active": False,
-
             "is_event_eligible": False,
-
         },
-
         new_state={
-
             "legal_verification_status": VendorCredentialDispatch.LEGAL_STATUS_APPROVED,
-
             "vendor_status": vendor.status,
-
             "user_active": True,
-
             "is_event_eligible": True,
-
             "event_eligibility_status": Vendor.ELIGIBILITY_ELIGIBLE,
-
             "notes": dispatch.legal_notes,
-
         },
-
     )
-
-
 
     # 1. Notify Vendor: profile approved and eligible for events
 
     notify_vendor_users(
-
         vendor=vendor,
-
         notification_type=Notification.TYPE_KYC_REQUEST,
-
         title="Profile Legally Approved & Eligible for Events",
-
         message=(
-
             "Your vendor profile and KYC compliance documents have been reviewed and approved by the Legal Manager. "
-
             "Your account is activated and you are eligible to participate in applicable procurement events, "
-
             "subject to continuing compliance and document validity."
-
         ),
-
         target_url="/vendor/overview/",
-
     )
-
-
 
     # Email notification to vendor
 
@@ -2847,34 +2144,21 @@ def legal_validate_vendor_credentials_service(
         try:
 
             send_mail(
-
                 subject="ProcureSphere 360 - Profile Legally Approved & Event Eligible",
-
                 message=(
-
                     f"Dear {vendor.legal_name},\n\n"
-
                     "Your vendor profile and compliance documents have been reviewed and approved by Legal Manager.\n"
-
                     "Your portal account is active, and you are eligible to participate in applicable procurement events.\n\n"
-
                     "ProcureSphere 360 Procurement Team"
-
                 ),
-
                 from_email=None,
-
                 recipient_list=[vendor_email],
-
                 fail_silently=True,
-
             )
 
         except Exception:
 
             pass
-
-
 
     # 2. Notify Procurement Executive who registered vendor
 
@@ -2883,23 +2167,14 @@ def legal_validate_vendor_credentials_service(
     if pe_user and pe_user.is_active:
 
         notify_users(
-
             users=[pe_user],
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title=f"Vendor Approved: {vendor.legal_name} is Event-Eligible",
-
             message=(
-
                 f"Vendor '{vendor.legal_name}' ({vendor.vendor_number}) has been legally verified and approved by {legal_user.get_full_name() or legal_user.email}. "
-
                 "The vendor is now ACTIVE and eligible to participate in sourcing events."
-
             ),
-
             target_url=f"/vendors/{vendor.id}/",
-
         )
 
         if pe_user.email:
@@ -2907,45 +2182,33 @@ def legal_validate_vendor_credentials_service(
             try:
 
                 send_mail(
-
                     subject=f"ProcureSphere 360 - Vendor Approved: {vendor.legal_name}",
-
                     message=(
-
                         f"Dear {pe_user.get_full_name() or 'Procurement Executive'},\n\n"
-
                         f"Vendor '{vendor.legal_name}' ({vendor.vendor_number}) has been verified and approved by Legal Manager.\n"
-
                         "The vendor is now ACTIVE and eligible to participate in sourcing events.\n\n"
-
                         "ProcureSphere 360 System"
-
                     ),
-
                     from_email=None,
-
                     recipient_list=[pe_user.email],
-
                     fail_silently=True,
-
                 )
 
             except Exception:
 
                 pass
 
-
-
     return dispatch
 
 
-
-
-
 @transaction.atomic
-
-def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, legal_user: User, notes: str, rejection_type: str = "CHANGES_REQUIRED") -> VendorCredentialDispatch:
-
+def legal_reject_vendor_credentials_service(
+    *,
+    dispatch_id: str | uuid.UUID,
+    legal_user: User,
+    notes: str,
+    rejection_type: str = "CHANGES_REQUIRED",
+) -> VendorCredentialDispatch:
     """
 
     Rejects the vendor credentials dispatch as Legal Manager.
@@ -2963,29 +2226,18 @@ def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, leg
     if not can_legal_verify_vendor(legal_user):
 
         raise PermissionDenied(
-
             "Permission Denied: Only Legal Managers and Super Admins can verify vendor credentials."
-
         )
-
-
 
     if not (notes or "").strip():
 
         raise ValidationError("Reviewer notes are mandatory when rejecting vendor credentials.")
 
-
-
     dispatch = (
-
         VendorCredentialDispatch.objects.select_for_update()
-
         .select_related("vendor", "user")
-
         .filter(pk=dispatch_id)
-
         .first()
-
     )
 
     if not dispatch:
@@ -3012,11 +2264,7 @@ def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, leg
 
     user = dispatch.user
 
-
-
     previous_dispatch_status = dispatch.legal_verification_status
-
-
 
     dispatch.legal_verification_status = VendorCredentialDispatch.LEGAL_STATUS_REJECTED
 
@@ -3027,28 +2275,16 @@ def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, leg
     dispatch.legal_notes = notes.strip()
 
     dispatch.save(
-
         update_fields=[
-
             "legal_verification_status",
-
             "legal_verified_by",
-
             "legal_verified_at",
-
             "legal_notes",
-
             "updated_at",
-
         ]
-
     )
 
-
-
     # Vendor user account remains active so vendor can log in to view feedback and submit corrections.
-
-
 
     previous_vendor_status = vendor.status
 
@@ -3063,120 +2299,67 @@ def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, leg
     vendor.status_notes = notes.strip()
 
     vendor.save(
-
         update_fields=[
-
             "status",
-
             "status_notes",
-
             "is_event_eligible",
-
             "event_eligibility_status",
-
             "updated_at",
-
         ]
-
     )
-
-
 
     # Audit trail
 
     create_audit_log_service(
-
         actor=legal_user,
-
         action=AuditLog.ACTION_REJECT,
-
         target_model="VendorCredentialDispatch",
-
         target_object_id=str(dispatch.id),
-
         previous_state={
-
             "legal_verification_status": previous_dispatch_status,
-
             "vendor_status": previous_vendor_status,
-
             "is_event_eligible": False,
-
         },
-
         new_state={
-
             "legal_verification_status": VendorCredentialDispatch.LEGAL_STATUS_REJECTED,
-
             "vendor_status": vendor.status,
-
             "is_event_eligible": False,
-
             "event_eligibility_status": Vendor.ELIGIBILITY_INELIGIBLE,
-
             "notes": notes.strip(),
-
         },
-
     )
-
-
 
     # 1. Notify Vendor: changes required with specific feedback
 
     if user:
 
         Notification.objects.create(
-
             recipient=user,
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title="Vendor Profile Review: Action Required",
-
             message=(
-
                 f"Your vendor portal registration was reviewed by Legal Manager. Status: Changes Required. "
-
                 f"Reviewer notes: {notes.strip()}. Please address the requested changes to proceed with event eligibility."
-
             ),
-
             target_url="/vendor/documents/",
-
         )
 
-
-
     other_users = [
-
         u for u in User.objects.filter(vendor=vendor, is_active=True) if not user or u.id != user.id
-
     ]
 
     if other_users:
 
         notify_users(
-
             users=other_users,
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title="Vendor Profile Review: Action Required",
-
             message=(
-
                 f"Your vendor portal registration was reviewed by Legal Manager. Status: Changes Required. "
-
                 f"Reviewer notes: {notes.strip()}. Please address the requested changes to proceed with event eligibility."
-
             ),
-
             target_url="/vendor/documents/",
-
         )
-
-
 
     # 2. Notify Procurement Executive
 
@@ -3185,35 +2368,20 @@ def legal_reject_vendor_credentials_service(*, dispatch_id: str | uuid.UUID, leg
     if pe_user and pe_user.is_active:
 
         notify_users(
-
             users=[pe_user],
-
             notification_type=Notification.TYPE_KYC_REQUEST,
-
             title=f"Vendor Verification Rejected: {vendor.legal_name}",
-
             message=(
-
                 f"Vendor '{vendor.legal_name}' was rejected by Legal Manager {legal_user.get_full_name() or legal_user.email}. "
-
                 f"Feedback: {notes.strip()}."
-
             ),
-
             target_url=f"/vendors/{vendor.id}/",
-
         )
-
-
 
     return dispatch
 
 
-
-
-
 def scan_vendor_document_expirations_service(now=None) -> dict:
-
     """
 
     Idempotent scanner for vendor KYC document expirations and renewal reminders.
@@ -3236,21 +2404,13 @@ def scan_vendor_document_expirations_service(now=None) -> dict:
 
     newly_suspended_count = 0
 
-
-
     # 1. Process passed expirations
 
     expired_docs = (
-
         VendorDocument.objects.filter(expiry_date__lt=today)
-
         .exclude(status=VendorDocument.STATUS_EXPIRED)
-
         .select_related("vendor", "vendor__created_by")
-
     )
-
-
 
     for doc in expired_docs:
 
@@ -3266,51 +2426,27 @@ def scan_vendor_document_expirations_service(now=None) -> dict:
 
             doc.save(update_fields=["status", "is_verified", "updated_at"])
 
-
-
             VendorDocumentReviewHistory.objects.create(
-
                 document=doc,
-
                 reviewer=None,
-
                 action="EXPIRED",
-
                 notes=f"Document expired on {doc.expiry_date.isoformat()}.",
-
                 previous_status=previous_status,
-
                 new_status=VendorDocument.STATUS_EXPIRED,
-
             )
-
-
 
             create_audit_log_service(
-
                 actor=None,
-
                 action=AuditLog.ACTION_UPDATE,
-
                 target_model="VendorDocument",
-
                 target_object_id=str(doc.id),
-
                 previous_state={"status": previous_status, "is_verified": previous_is_verified},
-
                 new_state={
-
                     "status": VendorDocument.STATUS_EXPIRED,
-
                     "is_verified": False,
-
                     "reason": "Passed validity expiry date",
-
                 },
-
             )
-
-
 
             vendor = doc.vendor
 
@@ -3323,112 +2459,63 @@ def scan_vendor_document_expirations_service(now=None) -> dict:
                 vendor.event_eligibility_status = Vendor.ELIGIBILITY_EXPIRED
 
                 vendor.save(
-
                     update_fields=["is_event_eligible", "event_eligibility_status", "updated_at"]
-
                 )
 
                 newly_suspended_count += 1
 
-
-
                 create_audit_log_service(
-
                     actor=None,
-
                     action=AuditLog.ACTION_UPDATE,
-
                     target_model="Vendor",
-
                     target_object_id=str(vendor.id),
-
                     previous_state={
-
                         "is_event_eligible": True,
-
                         "event_eligibility_status": Vendor.ELIGIBILITY_ELIGIBLE,
-
                     },
-
                     new_state={
-
                         "is_event_eligible": False,
-
                         "event_eligibility_status": Vendor.ELIGIBILITY_EXPIRED,
-
                         "reason": f"Mandatory document '{doc.title}' expired",
-
                     },
-
                 )
-
-
 
                 # Notifications
 
                 notify_vendor_users(
-
                     vendor=vendor,
-
                     notification_type=Notification.TYPE_KYC_REQUEST,
-
                     title=f"KYC Document Expired: {doc.title}",
-
                     message=(
-
                         f"Mandatory document '{doc.title}' ({doc.get_document_type_display()}) expired on {doc.expiry_date}. "
-
                         "Your event participation eligibility has been temporarily suspended. Please upload a renewed document."
-
                     ),
-
                     target_url="/vendor/documents/",
-
                 )
-
-
 
                 if vendor.created_by and vendor.created_by.is_active:
 
                     notify_users(
-
                         users=[vendor.created_by],
-
                         notification_type=Notification.TYPE_KYC_REQUEST,
-
                         title=f"Compliance Alert: Document Expired for {vendor.legal_name}",
-
                         message=f"Mandatory KYC document '{doc.title}' for vendor '{vendor.legal_name}' has expired. Event eligibility suspended.",
-
                         target_url=f"/vendors/{vendor.id}/",
-
                     )
-
-
 
                 legal_users = User.objects.filter(role__code=Role.LEGAL_MGR, is_active=True)
 
                 if legal_users.exists():
 
                     notify_users(
-
                         users=legal_users,
-
                         notification_type=Notification.TYPE_KYC_REQUEST,
-
                         title=f"KYC Expiry: {vendor.legal_name}",
-
                         message=f"Vendor '{vendor.legal_name}' mandatory document '{doc.title}' expired. Eligibility revoked.",
-
                         target_url=f"/vendors/{vendor.id}/",
-
                     )
 
-
-
             expired_count += 1
-
-
 
     # 2. Upcoming expiry reminders (30, 15, 7 days)
 
@@ -3437,91 +2524,53 @@ def scan_vendor_document_expirations_service(now=None) -> dict:
         target_date = today + timezone.timedelta(days=reminder_days)
 
         upcoming_docs = VendorDocument.objects.filter(
-
             expiry_date=target_date,
-
             status=VendorDocument.STATUS_VERIFIED,
-
         ).select_related("vendor", "vendor__created_by")
-
-
 
         for doc in upcoming_docs:
 
             vendor = doc.vendor
 
             already_notified = Notification.objects.filter(
-
                 recipient__in=User.objects.filter(vendor=vendor),
-
                 notification_type=Notification.TYPE_KYC_REQUEST,
-
                 title=f"Renewal Warning ({reminder_days} Days): {doc.title}",
-
                 created_at__date=today,
-
             ).exists()
 
             if not already_notified:
 
                 notify_vendor_users(
-
                     vendor=vendor,
-
                     notification_type=Notification.TYPE_KYC_REQUEST,
-
                     title=f"Renewal Warning ({reminder_days} Days): {doc.title}",
-
                     message=f"Document '{doc.title}' expires in {reminder_days} days ({doc.expiry_date}). Please prepare and submit renewal documentation.",
-
                     target_url="/vendor/documents/",
-
                 )
 
                 reminders_sent += 1
 
-
-
     total_suspended_vendors = (
-
         Vendor.objects.filter(
-
             event_eligibility_status__in=[Vendor.ELIGIBILITY_EXPIRED, Vendor.ELIGIBILITY_SUSPENDED],
-
             documents__status=VendorDocument.STATUS_EXPIRED,
-
         )
-
         .distinct()
-
         .count()
-
     )
 
-
-
     return {
-
         "expired_documents": expired_count,
-
         "expired_count": expired_count,
-
         "reminders_sent": reminders_sent,
-
         "suspended_vendors": newly_suspended_count,
-
         "total_suspended_vendors": total_suspended_vendors,
-
     }
 
 
-
-
-
 @transaction.atomic
-
 def request_vendor_changes_service(*, vendor: Vendor, reviewer: User, notes: str) -> Vendor:
-
     """
 
     Transitions Vendor to CHANGES_REQUIRED and notifies vendor with reviewer notes.
@@ -3529,35 +2578,20 @@ def request_vendor_changes_service(*, vendor: Vendor, reviewer: User, notes: str
     """
 
     return set_vendor_status_governance_service(
-
         vendor=vendor,
-
         actor=reviewer,
-
         new_status=Vendor.STATUS_CHANGES_REQUIRED,
-
         notes=notes,
-
     )
 
 
-
-
-
 @transaction.atomic
-
 def create_vendor_contact_service(
-
     *,
-
     vendor: Vendor,
-
     user: User,
-
     data: dict,
-
 ) -> VendorContact:
-
     """
 
     Creates a new authorized vendor contact for the vendor.
@@ -3569,12 +2603,8 @@ def create_vendor_contact_service(
     if vendor.status == Vendor.STATUS_SUSPENDED:
 
         raise ValidationError(
-
             f"Vendor '{vendor.legal_name}' is suspended. Contact creation is frozen."
-
         )
-
-
 
     first_name = (data.get("first_name") or "").strip()
 
@@ -3588,94 +2618,56 @@ def create_vendor_contact_service(
 
     is_primary = bool(data.get("is_primary", False))
 
-
-
     if not first_name or not last_name or not email:
 
         raise ValidationError("First name, last name, and email are required.")
 
     from django.core.validators import validate_email as dj_validate_email
+
     try:
         dj_validate_email(email)
     except ValidationError:
         raise ValidationError(f"Invalid email address '{email}'.")
 
-
-
     if is_primary:
 
         vendor.contacts.filter(is_primary=True).update(is_primary=False)
 
-
-
     contact = VendorContact.objects.create(
-
         vendor=vendor,
-
         first_name=first_name,
-
         last_name=last_name,
-
         email=email,
-
         phone=phone,
-
         designation=designation,
-
         is_primary=is_primary,
-
     )
 
-
-
     create_audit_log_service(
-
         actor=user,
-
         action=AuditLog.ACTION_CREATE,
-
         target_model="VendorContact",
-
         target_object_id=str(contact.id),
-
         new_state={
-
             "vendor": vendor.legal_name,
-
             "name": f"{contact.first_name} {contact.last_name}",
-
             "email": contact.email,
-
             "designation": contact.designation,
-
             "is_primary": contact.is_primary,
-
         },
-
     )
 
     return contact
 
 
-
-
-
 @transaction.atomic
-
 def update_vendor_contact_service(
-
     *,
-
     contact: VendorContact,
-
     vendor: Vendor,
-
     user: User,
-
     data: dict,
-
 ) -> VendorContact:
-
     """
 
     Updates an authorized vendor contact.
@@ -3687,40 +2679,23 @@ def update_vendor_contact_service(
     if vendor.status == Vendor.STATUS_SUSPENDED:
 
         raise ValidationError(
-
             f"Vendor '{vendor.legal_name}' is suspended. Contact updates are frozen."
-
         )
-
-
 
     if contact.vendor_id != vendor.id:
 
         raise PermissionDenied(
-
             "You do not have permission to modify a contact belonging to another vendor."
-
         )
 
-
-
     previous_state = {
-
         "first_name": contact.first_name,
-
         "last_name": contact.last_name,
-
         "email": contact.email,
-
         "phone": contact.phone,
-
         "designation": contact.designation,
-
         "is_primary": contact.is_primary,
-
     }
-
-
 
     if "first_name" in data:
         fn = (data["first_name"] or "").strip()
@@ -3739,6 +2714,7 @@ def update_vendor_contact_service(
         if not em:
             raise ValidationError("Email cannot be blank.")
         from django.core.validators import validate_email as dj_validate_email
+
         try:
             dj_validate_email(em)
         except ValidationError:
@@ -3753,8 +2729,6 @@ def update_vendor_contact_service(
 
         contact.designation = (data["designation"] or "").strip()
 
-
-
     if "is_primary" in data:
 
         is_primary = bool(data["is_primary"])
@@ -3765,60 +2739,33 @@ def update_vendor_contact_service(
 
         contact.is_primary = is_primary
 
-
-
     contact.save()
 
-
-
     create_audit_log_service(
-
         actor=user,
-
         action=AuditLog.ACTION_UPDATE,
-
         target_model="VendorContact",
-
         target_object_id=str(contact.id),
-
         previous_state=previous_state,
-
         new_state={
-
             "vendor": vendor.legal_name,
-
             "name": f"{contact.first_name} {contact.last_name}",
-
             "email": contact.email,
-
             "designation": contact.designation,
-
             "is_primary": contact.is_primary,
-
         },
-
     )
 
     return contact
 
 
-
-
-
 @transaction.atomic
-
 def delete_vendor_contact_service(
-
     *,
-
     contact: VendorContact,
-
     vendor: Vendor,
-
     user: User,
-
 ) -> None:
-
     """
 
     Deletes an authorized vendor contact.
@@ -3830,67 +2777,40 @@ def delete_vendor_contact_service(
     if vendor.status == Vendor.STATUS_SUSPENDED:
 
         raise ValidationError(
-
             f"Vendor '{vendor.legal_name}' is suspended. Contact deletion is frozen."
-
         )
-
-
 
     if contact.vendor_id != vendor.id:
 
         raise PermissionDenied(
-
             "You do not have permission to delete a contact belonging to another vendor."
-
         )
 
-
-
     contact_info = {
-
         "vendor": vendor.legal_name,
-
         "name": f"{contact.first_name} {contact.last_name}",
-
         "email": contact.email,
-
     }
 
     contact_id = str(contact.id)
 
     contact.delete()
 
-
-
     create_audit_log_service(
-
         actor=user,
-
         action=AuditLog.ACTION_DELETE,
-
         target_model="VendorContact",
-
         target_object_id=contact_id,
-
         previous_state=contact_info,
-
         new_state=None,
-
     )
-
-
-
 
 
 # ── Bulk Vendor Import & Organization Onboarding Services ───────────────────
 
 
-
 @transaction.atomic
-
 def clone_single_vendor_for_org(source_vendor: Vendor, target_org, actor=None) -> Optional[Vendor]:
-
     """
 
     Safely clones an existing active master vendor into target_org with a unique
@@ -3901,25 +2821,25 @@ def clone_single_vendor_for_org(source_vendor: Vendor, target_org, actor=None) -
 
     from apps.core.services import generate_document_number
 
-
-
     # Unique TIN for tenant
 
     base_tin = (source_vendor.tax_identification_number or "").strip()
 
-    target_tin = f"{base_tin}-{target_org.code}" if base_tin else f"TIN-{target_org.code}-{uuid.uuid4().hex[:6].upper()}"
-
-
+    target_tin = (
+        f"{base_tin}-{target_org.code}"
+        if base_tin
+        else f"TIN-{target_org.code}-{uuid.uuid4().hex[:6].upper()}"
+    )
 
     # Avoid duplicate creation if already imported
 
-    existing = Vendor.objects.filter(organization=target_org, legal_name__iexact=source_vendor.legal_name).first()
+    existing = Vendor.objects.filter(
+        organization=target_org, legal_name__iexact=source_vendor.legal_name
+    ).first()
 
     if existing:
 
         return existing
-
-
 
     new_v_num = generate_document_number(Vendor, "vendor_number", "VND")
 
@@ -3927,102 +2847,59 @@ def clone_single_vendor_for_org(source_vendor: Vendor, target_org, actor=None) -
 
     gstin_val = source_vendor.gstin or ""
 
-
-
     cloned_vendor = Vendor.objects.create(
-
         legal_name=source_vendor.legal_name,
-
         trade_name=source_vendor.trade_name or source_vendor.legal_name,
-
         vendor_number=new_v_num,
-
         tax_identification_number=target_tin,
-
         pan_number=pan_val,
-
         gstin=gstin_val,
-
         registration_number=source_vendor.registration_number or "",
-
         category=source_vendor.category,
-
         organization=target_org,
-
         status=Vendor.STATUS_ACTIVE,
-
         created_by=actor,
-
         status_notes=f"Imported from master catalog ({source_vendor.vendor_number}) for {target_org.name}.",
-
     )
-
-
 
     # Clone primary contact
 
-    primary_c = source_vendor.contacts.filter(is_primary=True).first() or source_vendor.contacts.first()
+    primary_c = (
+        source_vendor.contacts.filter(is_primary=True).first() or source_vendor.contacts.first()
+    )
 
     if primary_c:
 
         VendorContact.objects.create(
-
             vendor=cloned_vendor,
-
             first_name=primary_c.first_name,
-
             last_name=primary_c.last_name,
-
             email=primary_c.email,
-
             phone=primary_c.phone,
-
             designation=primary_c.designation,
-
             is_primary=True,
-
         )
 
-
-
     create_audit_log_service(
-
         actor=actor,
-
         action=AuditLog.ACTION_CREATE,
-
         target_model="Vendor",
-
         target_object_id=str(cloned_vendor.id),
-
         previous_state=None,
-
         new_state={
-
             "vendor_number": cloned_vendor.vendor_number,
-
             "legal_name": cloned_vendor.legal_name,
-
             "organization": target_org.code,
-
             "source_master": source_vendor.vendor_number,
-
             "status": cloned_vendor.status,
-
         },
-
     )
 
     return cloned_vendor
 
 
-
-
-
 @transaction.atomic
-
 def import_standard_vendors_for_org_service(target_org, actor=None) -> int:
-
     """
 
     Imports all distinct active approved vendors into target_org so that newly created
@@ -4034,15 +2911,10 @@ def import_standard_vendors_for_org_service(target_org, actor=None) -> int:
     # Distinct active vendors by legal name
 
     active_vendors = (
-
         Vendor.objects.filter(status=Vendor.STATUS_ACTIVE)
-
         .exclude(organization=target_org)
-
         .select_related("category")
-
         .order_by("legal_name")
-
     )
 
     seen_names = set()
@@ -4068,13 +2940,10 @@ def import_standard_vendors_for_org_service(target_org, actor=None) -> int:
     return imported_count
 
 
-
-
-
 @transaction.atomic
-
-def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) -> Tuple[int, List[str]]:
-
+def bulk_import_vendors_from_csv_service(
+    *, csv_file, target_org, actor=None
+) -> Tuple[int, List[str]]:
     """
 
     Parses a CSV file and imports vendor master records into the target organization.
@@ -4090,13 +2959,9 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
 
     from apps.core.services import generate_document_number
 
-
-
     errors = []
 
     created_count = 0
-
-
 
     try:
 
@@ -4114,15 +2979,11 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
 
             return 0, [f"Unable to read file encoding: {str(e)}"]
 
-
-
     reader = csv.DictReader(io.StringIO(decoded_file))
 
     if not reader.fieldnames:
 
         return 0, ["CSV file is empty or does not contain column headers."]
-
-
 
     # Normalize header mapping
 
@@ -4133,8 +2994,6 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
         cleaned_h = h.strip().lower().replace(" ", "_").replace("-", "_")
 
         header_map[cleaned_h] = h
-
-
 
     for row_idx, row in enumerate(reader, start=2):
 
@@ -4151,8 +3010,6 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
                         return val
 
             return default
-
-
 
         legal_name = get_val("legal_name", "vendor_name", "name")
 
@@ -4183,8 +3040,6 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
             errors.append(f"Row {row_idx}: {exc.messages[0]}")
             continue
 
-
-
         if not legal_name:
 
             errors.append(f"Row {row_idx}: 'Legal Name' is required.")
@@ -4203,15 +3058,11 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
 
             continue
 
-
-
         if not tax_id:
 
             # Generate tenant-scoped tax ID
 
             tax_id = f"TIN-{target_org.code}-{uuid.uuid4().hex[:8].upper()}"
-
-
 
         if Vendor.objects.filter(tax_identification_number=tax_id).exists():
 
@@ -4222,8 +3073,6 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
             if Vendor.objects.filter(tax_identification_number=tax_id).exists():
 
                 tax_id = f"{tax_id}-{uuid.uuid4().hex[:4].upper()}"
-
-
 
         # Category resolution
 
@@ -4244,44 +3093,28 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
             if not category:
 
                 category, _ = VendorCategory.objects.get_or_create(
-
                     code="GEN-SUPPLY",
-
-                    defaults={"name": "General Supplies & Services", "description": "Standard procurement category"},
-
+                    defaults={
+                        "name": "General Supplies & Services",
+                        "description": "Standard procurement category",
+                    },
                 )
-
-
 
         v_num = generate_document_number(Vendor, "vendor_number", "VND")
 
         vendor = Vendor.objects.create(
-
             legal_name=legal_name,
-
             trade_name=trade_name,
-
             vendor_number=v_num,
-
             tax_identification_number=tax_id,
-
             pan_number=norm_pan,
-
             gstin=norm_gstin,
-
             category=category,
-
             organization=target_org,
-
             status=Vendor.STATUS_ACTIVE,
-
             created_by=actor,
-
             status_notes=f"Imported via CSV file on {timezone.now().strftime('%Y-%m-%d')} for {target_org.name}.",
-
         )
-
-
 
         if contact_email:
 
@@ -4292,54 +3125,29 @@ def bulk_import_vendors_from_csv_service(*, csv_file, target_org, actor=None) ->
             last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else "Representative"
 
             VendorContact.objects.create(
-
                 vendor=vendor,
-
                 first_name=first_name,
-
                 last_name=last_name,
-
                 email=contact_email,
-
                 phone=phone,
-
                 designation="Primary Contact",
-
                 is_primary=True,
-
             )
 
-
-
         create_audit_log_service(
-
             actor=actor,
-
             action=AuditLog.ACTION_CREATE,
-
             target_model="Vendor",
-
             target_object_id=str(vendor.id),
-
             previous_state=None,
-
             new_state={
-
                 "vendor_number": vendor.vendor_number,
-
                 "legal_name": vendor.legal_name,
-
                 "organization": target_org.code,
-
                 "import_method": "CSV",
-
             },
-
         )
 
         created_count += 1
 
-
-
     return created_count, errors
-

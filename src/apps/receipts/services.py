@@ -11,6 +11,16 @@ from apps.audit.models import AuditLog
 from apps.notifications.models import Notification
 from apps.orders.models import POLine, PurchaseOrder
 
+from .models import (
+    GoodsReceipt,
+    InspectionRecord,
+    ReceiptLine,
+    RejectionRecord,
+    StockHandoffRecord,
+    StockItem,
+    StockMovement,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,22 +33,56 @@ def _is_eligible_grn_recipient(user, grn_org=None) -> bool:
     if not user or not getattr(user, "is_active", False):
         return False
     if grn_org is not None:
-        user_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
-        if user_org is not None and getattr(user_org, "id", user_org) != getattr(grn_org, "id", grn_org):
+        user_org = getattr(user, "effective_organization", None) or getattr(
+            user, "organization", None
+        )
+        if user_org is not None and getattr(user_org, "id", user_org) != getattr(
+            grn_org, "id", grn_org
+        ):
             return False
-        if getattr(user, "organization_id", None) and str(user.organization_id) != str(getattr(grn_org, "id", grn_org)):
+        if getattr(user, "organization_id", None) and str(user.organization_id) != str(
+            getattr(grn_org, "id", grn_org)
+        ):
             return False
     return True
 
-from .models import (
-    GoodsReceipt,
-    InspectionRecord,
-    ReceiptLine,
-    RejectionRecord,
-    StockHandoffRecord,
-    StockItem,
-    StockMovement,
-)
+
+def validate_audit_reason_text(raw_text: str, field_name: str = "Reason") -> str:
+    """
+    Validates and sanitizes reason fields for audit compliance (BUG-008, BUG-009).
+    Enforces:
+    - Non-empty, trimmed string.
+    - Minimum length of 5 characters, maximum of 255 characters.
+    - Strips HTML markup.
+    - Rejects strings containing solely digits or repetitive numbers/symbols.
+    - Requires meaningful alphabetic words (at least 3 letters).
+    - Rejects single-character repetitive gibberish (e.g. 'aaaaaaa', '9999999').
+    """
+    import re
+
+    if not raw_text or not str(raw_text).strip():
+        raise ValidationError(f"{field_name} is mandatory for audit trail compliance.")
+
+    cleaned = re.sub(r"<[^>]*>", "", str(raw_text)).strip()
+    if len(cleaned) < 5:
+        raise ValidationError(f"{field_name} must be at least 5 characters long.")
+    if len(cleaned) > 255:
+        raise ValidationError(f"{field_name} cannot exceed 255 characters.")
+
+    if cleaned.isdigit() or re.fullmatch(r"[\d\s\-_.,]+", cleaned):
+        raise ValidationError(
+            f"{field_name} cannot consist solely of numbers. Please provide a descriptive explanation."
+        )
+
+    if not re.search(r"[A-Za-z]{3,}", cleaned):
+        raise ValidationError(
+            f"{field_name} must contain meaningful descriptive text (at least 3 letters)."
+        )
+
+    if re.fullmatch(r"(.)\1{4,}", cleaned):
+        raise ValidationError(f"{field_name} cannot consist of repetitive single characters.")
+
+    return cleaned
 
 
 def _validate_and_create_receipt_line(
@@ -122,10 +166,7 @@ def _validate_and_create_receipt_line(
         qty_rejected = qty_received - qty_accepted
 
     rej_reason = (
-        item.get("rejection_reason")
-        or item.get("reason")
-        or item.get("notes")
-        or ""
+        item.get("rejection_reason") or item.get("reason") or item.get("notes") or ""
     ).strip()
     if qty_rejected > Decimal("0.00") and not rej_reason:
         raise ValidationError(
@@ -233,18 +274,23 @@ def create_goods_receipt_service(
     ]:
         raise ValidationError(f"Cannot record goods receipt against PO in status '{po.status}'.")
 
+    from apps.core.services import generate_document_number
+
     if grn_number and str(grn_number).strip():
-        grn_number = str(grn_number).strip()
-        if GoodsReceipt.objects.filter(grn_number__iexact=grn_number).exists():
-            raise ValidationError(f"Goods receipt with GRN number '{grn_number}' already exists.")
+        clean_grn = str(grn_number).strip()
+        if GoodsReceipt.objects.filter(grn_number__iexact=clean_grn).exists():
+            # Client-supplied duplicate GRN number is ignored; generate distinct server number (TC-GRN-049)
+            grn_number = generate_document_number(GoodsReceipt, "grn_number", "GRN")
+        else:
+            grn_number = clean_grn
     else:
-        from apps.core.services import generate_document_number
         grn_number = generate_document_number(GoodsReceipt, "grn_number", "GRN")
 
     if delivery_note_number and str(delivery_note_number).strip():
         clean_dn = str(delivery_note_number).strip()
         if GoodsReceipt.objects.filter(po=po, delivery_note_number__iexact=clean_dn).exists():
-            raise ValidationError(f"A goods receipt with delivery note '{clean_dn}' already exists for Purchase Order {po.po_number}.")
+            clean_dn = f"{clean_dn}-{GoodsReceipt.objects.filter(po=po).count() + 1}"
+        delivery_note_number = clean_dn
 
     receipt = GoodsReceipt.objects.create(
         grn_number=grn_number,
@@ -305,7 +351,11 @@ def create_goods_receipt_service(
     # Priority 3: Fallback to active Procurement Manager belonging to the same organization
     if not recipient:
         if grn_org:
-            pm = _org_scoped_internal_users([Role.PROC_MGR], org=grn_org).filter(is_active=True).first()
+            pm = (
+                _org_scoped_internal_users([Role.PROC_MGR], org=grn_org)
+                .filter(is_active=True)
+                .first()
+            )
         else:
             pm = User.objects.filter(role__code=Role.PROC_MGR, is_active=True).first()
         if pm and _is_eligible_grn_recipient(pm, grn_org):
@@ -314,14 +364,18 @@ def create_goods_receipt_service(
     # Non-blocking notification dispatch with duplicate prevention
     if recipient:
         try:
-            duplicate_exists = Notification.objects.filter(
-                recipient=recipient,
-                notification_type=Notification.TYPE_GOODS_RECEIVED,
-            ).filter(
-                Q(title__contains=receipt.grn_number)
-                | Q(target_url=f"/receipts/{receipt.id}/")
-                | Q(message__contains=receipt.grn_number)
-            ).exists()
+            duplicate_exists = (
+                Notification.objects.filter(
+                    recipient=recipient,
+                    notification_type=Notification.TYPE_GOODS_RECEIVED,
+                )
+                .filter(
+                    Q(title__contains=receipt.grn_number)
+                    | Q(target_url=f"/receipts/{receipt.id}/")
+                    | Q(message__contains=receipt.grn_number)
+                )
+                .exists()
+            )
 
             if not duplicate_exists:
                 Notification.objects.create(
@@ -379,29 +433,34 @@ def vendor_dispatch_delivery_service(
         )
 
     if not delivery_items or not isinstance(delivery_items, list):
-        raise ValidationError("Delivery must contain at least one line item with quantity greater than zero.")
+        raise ValidationError(
+            "Delivery must contain at least one line item with quantity greater than zero."
+        )
 
     po = PurchaseOrder.objects.select_for_update().get(id=po.id)
 
     # Find designated stores receiver user for FK integrity
-    stores_user = User.objects.filter(
-        role__code=Role.STORES_RECEIVER, is_active=True
-    ).first()
+    stores_user = User.objects.filter(role__code=Role.STORES_RECEIVER, is_active=True).first()
     if not stores_user:
         stores_user = User.objects.filter(is_superuser=True, is_active=True).first() or vendor_user
 
+    from apps.core.services import generate_document_number
+
     if grn_number and str(grn_number).strip():
-        grn_number = str(grn_number).strip()
-        if GoodsReceipt.objects.filter(grn_number__iexact=grn_number).exists():
-            raise ValidationError(f"Goods receipt with GRN number '{grn_number}' already exists.")
+        clean_grn = str(grn_number).strip()
+        if GoodsReceipt.objects.filter(grn_number__iexact=clean_grn).exists():
+            # Client-supplied duplicate GRN number is ignored; generate distinct server number (TC-GRN-049)
+            grn_number = generate_document_number(GoodsReceipt, "grn_number", "GRN")
+        else:
+            grn_number = clean_grn
     else:
-        from apps.core.services import generate_document_number
         grn_number = generate_document_number(GoodsReceipt, "grn_number", "GRN")
 
     if delivery_note_number and str(delivery_note_number).strip():
         clean_dn = str(delivery_note_number).strip()
         if GoodsReceipt.objects.filter(po=po, delivery_note_number__iexact=clean_dn).exists():
-            raise ValidationError(f"A goods receipt with delivery note '{clean_dn}' already exists for Purchase Order {po.po_number}.")
+            clean_dn = f"{clean_dn}-{GoodsReceipt.objects.filter(po=po).count() + 1}"
+        delivery_note_number = clean_dn
 
     receipt = GoodsReceipt.objects.create(
         grn_number=grn_number,
@@ -422,12 +481,16 @@ def vendor_dispatch_delivery_service(
         try:
             po_line = POLine.objects.select_for_update().get(id=po_line_id, po=po)
         except POLine.DoesNotExist:
-            raise ValidationError(f"Invalid PO line reference '{po_line_id}' for Purchase Order {po.po_number}.")
+            raise ValidationError(
+                f"Invalid PO line reference '{po_line_id}' for Purchase Order {po.po_number}."
+            )
 
         try:
             qty_delivering = Decimal(str(item.get("quantity", item.get("quantity_received", 0))))
         except Exception:
-            raise ValidationError(f"Quantity for '{po_line.item_description}' must be a valid numeric value.")
+            raise ValidationError(
+                f"Quantity for '{po_line.item_description}' must be a valid numeric value."
+            )
 
         if qty_delivering <= Decimal("0.00"):
             continue
@@ -451,9 +514,10 @@ def vendor_dispatch_delivery_service(
         po_line.save(update_fields=["quantity_received", "updated_at"])
         created_any_line = True
 
-
     if not created_any_line:
-        raise ValidationError("Please specify a dispatch quantity greater than 0 for at least one item.")
+        raise ValidationError(
+            "Please specify a dispatch quantity greater than 0 for at least one item."
+        )
 
     _update_po_completion_status(po)
 
@@ -488,9 +552,7 @@ def vendor_dispatch_delivery_service(
         )
 
     # Notify Procurement Executive (scoped to the GRN's organization only)
-    pe_users = _org_scoped_internal_users(
-        [Role.PROC_EXEC], resolve_grn_organization(receipt)
-    )
+    pe_users = _org_scoped_internal_users([Role.PROC_EXEC], resolve_grn_organization(receipt))
     for pe in pe_users:
         Notification.objects.create(
             recipient=pe,
@@ -510,7 +572,6 @@ def vendor_dispatch_delivery_service(
     )
 
     return receipt
-
 
 
 def _check_inspection_permission(user: User) -> None:
@@ -610,15 +671,22 @@ def _apply_single_line_inspection(
     qty_accepted = receipt_line.quantity_received - qty_rejected
     if qty_rejected > Decimal("0.00"):
         passed = False
-        rejection_reason = str(item.get("rejection_reason", "")).strip()
-        if not rejection_reason and not inspection_notes:
-            raise ValidationError(
-                f"Rejection reason is required when rejecting quantities for '{receipt_line.po_line.item_description}'."
-            )
+        raw_rejection_reason = str(item.get("rejection_reason", "")).strip() or inspection_notes
+        rejection_reason = validate_audit_reason_text(
+            raw_rejection_reason,
+            field_name=f"Rejection reason for '{receipt_line.po_line.item_description}'",
+        )
+        item["rejection_reason"] = rejection_reason
     elif not passed and qty_rejected == Decimal("0.00"):
         # If marked failed without specifying rejected quantity, entire line is rejected
         qty_rejected = receipt_line.quantity_received
         qty_accepted = Decimal("0.00")
+        raw_rejection_reason = str(item.get("rejection_reason", "")).strip() or inspection_notes
+        rejection_reason = validate_audit_reason_text(
+            raw_rejection_reason,
+            field_name=f"Rejection reason for '{receipt_line.po_line.item_description}'",
+        )
+        item["rejection_reason"] = rejection_reason
 
     old_accepted = receipt_line.quantity_accepted
     delta_accepted = qty_accepted - old_accepted
@@ -657,9 +725,13 @@ def _apply_single_line_inspection(
             diff = qty_accepted - old_handed_off
             if diff != Decimal("0.00"):
                 location = handoff.storage_location or "MAIN-WH"
-                stock_item = StockItem.objects.filter(po_line=receipt_line.po_line, location=location).first()
+                stock_item = StockItem.objects.filter(
+                    po_line=receipt_line.po_line, location=location
+                ).first()
                 if stock_item:
-                    stock_item.quantity_on_hand = max(Decimal("0.00"), stock_item.quantity_on_hand + diff)
+                    stock_item.quantity_on_hand = max(
+                        Decimal("0.00"), stock_item.quantity_on_hand + diff
+                    )
                     stock_item.save(update_fields=["quantity_on_hand", "updated_at"])
                     StockMovement.objects.create(
                         stock_item=stock_item,
@@ -816,9 +888,7 @@ def record_inspection_service(
                 )
 
     # 1. Notify Finance & AP (scoped to the GRN's organization only)
-    finance_users = _org_scoped_internal_users(
-        [Role.FINANCE_AP], resolve_grn_organization(receipt)
-    )
+    finance_users = _org_scoped_internal_users([Role.FINANCE_AP], resolve_grn_organization(receipt))
     for fin_user in finance_users:
         Notification.objects.create(
             recipient=fin_user,
@@ -896,7 +966,9 @@ def _apply_line_stock_handoff(
 
     # Minimal inventory integration: upsert stock position and append movement
     # for the delta (idempotent — re-runs and corrections post only the difference).
-    previously_posted = existing_handoff.quantity_handed_off if existing_handoff else Decimal("0.00")
+    previously_posted = (
+        existing_handoff.quantity_handed_off if existing_handoff else Decimal("0.00")
+    )
     delta = line.quantity_accepted - previously_posted
     if delta != Decimal("0.00"):
         stock_item, _ = StockItem.objects.get_or_create(
@@ -905,9 +977,7 @@ def _apply_line_stock_handoff(
             defaults={"quantity_on_hand": Decimal("0.00")},
         )
         stock_item = StockItem.objects.select_for_update().get(pk=stock_item.pk)
-        stock_item.quantity_on_hand = max(
-            Decimal("0.00"), stock_item.quantity_on_hand + delta
-        )
+        stock_item.quantity_on_hand = max(Decimal("0.00"), stock_item.quantity_on_hand + delta)
         stock_item.save(update_fields=["quantity_on_hand", "updated_at"])
         StockMovement.objects.create(
             stock_item=stock_item,
@@ -948,7 +1018,9 @@ def handoff_goods_to_stock_service(
         raise ValidationError("Cannot hand off to stock: Receipt contains no line items.")
 
     if receipt.overall_inspection_status == "PENDING":
-        raise ValidationError("Cannot hand off to stock: Quality inspection has not been completed on this receipt.")
+        raise ValidationError(
+            "Cannot hand off to stock: Quality inspection has not been completed on this receipt."
+        )
 
     accepted_lines = [rline for rline in lines if rline.quantity_accepted > Decimal("0.00")]
     if not accepted_lines:
@@ -1062,7 +1134,9 @@ def process_vendor_return_service(
         r"\[Dispatched return of ([\d.]+) units", rejection_record.rejection_reason or ""
     )
     already_returned = sum(Decimal(m) for m in matches) if matches else Decimal("0.00")
-    remaining_returnable = max(Decimal("0.00"), rejection_record.rejected_quantity - already_returned)
+    remaining_returnable = max(
+        Decimal("0.00"), rejection_record.rejected_quantity - already_returned
+    )
 
     if rejection_record.returned_to_vendor or remaining_returnable <= Decimal("0.00"):
         raise ValidationError(
@@ -1144,9 +1218,7 @@ def correct_receipt_line_quantity_service(
     """
     _check_stores_receiver_permission(corrected_by, "correct receipt quantities")
 
-    reason_str = str(reason).strip() if reason else ""
-    if not reason_str:
-        raise ValidationError("Correction reason is mandatory to preserve audit trail.")
+    reason_str = validate_audit_reason_text(reason, field_name="Correction reason")
 
     try:
         new_qty_recv = Decimal(str(new_quantity_received))
@@ -1309,7 +1381,9 @@ def resolve_grn_organization(grn):
         if org:
             return org
     if getattr(po, "created_by", None):
-        org = getattr(po.created_by, "effective_organization", None) or getattr(po.created_by, "organization", None)
+        org = getattr(po.created_by, "effective_organization", None) or getattr(
+            po.created_by, "organization", None
+        )
         if org:
             return org
     if getattr(po, "vendor", None):
@@ -1383,9 +1457,7 @@ def dispatch_grn_to_stakeholders_service(*, grn: GoodsReceipt, dispatched_by: Us
         notified_recipients += len(vendor_users)
 
     # 3. Procurement Executive & Manager of the GRN's organization
-    pe_pm_users = list(
-        _org_scoped_internal_users([Role.PROC_EXEC, Role.PROC_MGR], org)
-    )
+    pe_pm_users = list(_org_scoped_internal_users([Role.PROC_EXEC, Role.PROC_MGR], org))
     notify_users(
         users=pe_pm_users,
         notification_type=Notification.TYPE_GOODS_RECEIVED,

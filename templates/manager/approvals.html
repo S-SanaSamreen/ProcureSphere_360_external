@@ -40,8 +40,8 @@
             <i class="fa-solid fa-shield-halved fs-5"></i>
         </div>
         <div class="small">
-            <span class="fw-bold">Approval Oversight Mode:</span>
-            As Procurement Manager, you maintain enterprise visibility, SLA tracking, and aging metrics across all department approval queues. Requisitions and amendments must be authorized by designated Department and Financial Approvers.
+            <span class="fw-bold">Approval Oversight &amp; Governance Desk:</span>
+            As Procurement Manager, you maintain enterprise visibility, SLA tracking, and governance authority across department requisition and PO amendment approval queues.
         </div>
     </div>
 
@@ -310,7 +310,7 @@
         if (kpiTotal) kpiTotal.textContent = summary.total_pending_count ?? 0;
         if (kpiPr) kpiPr.textContent = summary.pr_pending_count ?? 0;
         if (kpiPo) kpiPo.textContent = (summary.po_approval_pending_count ?? 0) + (summary.po_amendment_pending_count ?? 0);
-        if (kpiVal) kpiVal.textContent = `$${(summary.total_pending_value || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+        if (kpiVal) kpiVal.textContent = `₹${(summary.total_pending_value || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
         if (tabPendingBadge) tabPendingBadge.textContent = summary.total_pending_count ?? 0;
         if (tabHistoryBadge) tabHistoryBadge.textContent = summary.history_count ?? 0;
     }
@@ -536,11 +536,6 @@
         const reqText = document.getElementById('modalCommentsRequiredText');
 
         commentsInput.value = '';
-
-        if (itemType === 'PR' && action === 'APPROVE') {
-            showManagerToast('Procurement Managers maintain approval oversight only and have no authority to approve PRs.', 'warning');
-            return;
-        }
 
         if (action === 'APPROVE') {
             titleEl.textContent = `Authorize Approval — ${item.reference_number}`;

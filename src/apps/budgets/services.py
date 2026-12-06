@@ -73,17 +73,30 @@ def validate_budget_availability_service(*, cost_center: CostCenter, amount: Dec
 
     if not budget:
         from apps.organization.models import FiscalPeriod
-        org = getattr(cost_center, "organization", None) or getattr(getattr(cost_center, "department", None), "organization", None)
+
+        org = getattr(cost_center, "organization", None) or getattr(
+            getattr(cost_center, "department", None), "organization", None
+        )
         if not org:
             from apps.organization.models import Organization
+
             org = Organization.objects.first()
 
-        if Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=True).exists() and not Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=False).exists():
+        if (
+            Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=True).exists()
+            and not Budget.objects.filter(
+                cost_center=cost_center, fiscal_period__is_closed=False
+            ).exists()
+        ):
             raise ValidationError(
                 f"Insufficient budget in Cost Center '{cost_center.code}'. Fiscal period is closed."
             )
 
-        fp = FiscalPeriod.objects.filter(organization=org, is_closed=False).order_by("-start_date").first()
+        fp = (
+            FiscalPeriod.objects.filter(organization=org, is_closed=False)
+            .order_by("-start_date")
+            .first()
+        )
         if not fp:
             if FiscalPeriod.objects.filter(organization=org, is_closed=True).exists():
                 raise ValidationError(
@@ -99,7 +112,7 @@ def validate_budget_availability_service(*, cost_center: CostCenter, amount: Dec
                     "start_date": f"{year}-01-01",
                     "end_date": f"{year}-12-31",
                     "is_closed": False,
-                }
+                },
             )
         budget, _ = Budget.objects.get_or_create(
             cost_center=cost_center,
@@ -107,7 +120,7 @@ def validate_budget_availability_service(*, cost_center: CostCenter, amount: Dec
             defaults={
                 "allocated_amount": Decimal("0.00"),
                 "allow_overspend": False,
-            }
+            },
         )
 
     if amount > budget.available_amount and not budget.allow_overspend:
@@ -128,6 +141,14 @@ def check_and_reserve_budget_service(
     If available (or forced), locks a BudgetReservation in RESERVED status and writes a SpendLedger entry.
     Raises BudgetOverrunException if insufficient funds.
     """
+    # Idempotency check: if an active reservation for this requisition already exists, reuse it without double-reserving
+    existing_reservation = BudgetReservation.objects.filter(
+        requisition=requisition,
+        status=BudgetReservation.STATUS_RESERVED,
+    ).first()
+    if existing_reservation:
+        return existing_reservation
+
     cost_center = requisition.cost_center
     today = (
         requisition.created_at.date()
@@ -160,17 +181,30 @@ def check_and_reserve_budget_service(
 
     if not budget:
         from apps.organization.models import FiscalPeriod
-        org = getattr(cost_center, "organization", None) or getattr(getattr(cost_center, "department", None), "organization", None)
+
+        org = getattr(cost_center, "organization", None) or getattr(
+            getattr(cost_center, "department", None), "organization", None
+        )
         if not org:
             from apps.organization.models import Organization
+
             org = Organization.objects.first()
 
-        if Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=True).exists() and not Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=False).exists():
+        if (
+            Budget.objects.filter(cost_center=cost_center, fiscal_period__is_closed=True).exists()
+            and not Budget.objects.filter(
+                cost_center=cost_center, fiscal_period__is_closed=False
+            ).exists()
+        ):
             raise ValidationError(
                 f"Insufficient budget in Cost Center '{cost_center.code}'. Fiscal period is closed."
             )
 
-        fp = FiscalPeriod.objects.filter(organization=org, is_closed=False).order_by("-start_date").first()
+        fp = (
+            FiscalPeriod.objects.filter(organization=org, is_closed=False)
+            .order_by("-start_date")
+            .first()
+        )
         if not fp:
             if FiscalPeriod.objects.filter(organization=org, is_closed=True).exists():
                 raise ValidationError(
@@ -186,7 +220,7 @@ def check_and_reserve_budget_service(
                     "start_date": f"{year}-01-01",
                     "end_date": f"{year}-12-31",
                     "is_closed": False,
-                }
+                },
             )
         budget, _ = Budget.objects.get_or_create(
             cost_center=cost_center,
@@ -194,17 +228,16 @@ def check_and_reserve_budget_service(
             defaults={
                 "allocated_amount": Decimal("0.00"),
                 "allow_overspend": False,
-            }
+            },
         )
 
     amount = requisition.total_amount
     if amount > budget.available_amount and not force_overrun:
         if not budget.allow_overspend:
-            raise BudgetOverrunException(
-                f"Budget overspend is not permitted for Cost Center '{cost_center.code}'. "
-                f"Requested: ${amount:,.2f}, Available: ${budget.available_amount:,.2f}.",
-                budget=budget,
-                requested_amount=amount,
+            raise ValidationError(
+                f"Insufficient budget in Cost Center '{cost_center.code}'. "
+                f"Requested: ${amount:,.2f}, Available: ${budget.available_amount:,.2f}. "
+                f"Budget overspend is not permitted."
             )
         else:
             raise BudgetOverrunException(
@@ -261,6 +294,7 @@ def convert_commitment_to_actual_service(*, po, invoice, user) -> SpendLedger:
         target_date = po.created_at.date() if hasattr(po.created_at, "date") else po.created_at
     if not target_date:
         from django.utils import timezone
+
         target_date = timezone.now().date()
 
     budget = (

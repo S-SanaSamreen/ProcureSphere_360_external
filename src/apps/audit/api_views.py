@@ -46,23 +46,91 @@ class AuditLogPagination(LimitOffsetPagination):
     max_limit = 100
 
     def paginate_queryset(self, queryset, request, view=None):
-        if "page_size" in request.query_params and "limit" not in request.query_params:
+        self.request = request
+        paginate_param = request.query_params.get("paginate", "").lower()
+        pagination_param = request.query_params.get("pagination", "").lower()
+        dropdown_param = request.query_params.get("dropdown", "").lower()
+        page_size_param_raw = request.query_params.get("page_size", "").lower()
+        if (
+            paginate_param in ("false", "0", "no")
+            or pagination_param in ("none", "false", "0", "no")
+            or dropdown_param in ("true", "1", "yes")
+            or page_size_param_raw in ("all", "0", "-1")
+        ):
+            return None
+
+        page_param = request.query_params.get("page")
+        page_size_param = request.query_params.get("page_size") or request.query_params.get("limit")
+
+        if page_size_param is not None:
             try:
-                self.limit = int(request.query_params["page_size"])
+                self.limit = max(1, min(int(page_size_param), 1000))
             except (ValueError, TypeError):
-                pass
+                self.limit = self.default_limit
+        else:
+            self.limit = self.default_limit
+
+        if page_param is not None and "offset" not in request.query_params:
+            try:
+                self.page_number = int(page_param)
+            except (ValueError, TypeError):
+                self.page_number = 1
+
+            if self.page_number < 1:
+                from rest_framework.exceptions import NotFound
+
+                raise NotFound("Invalid page.")
+
+            self.count = self.get_count(queryset)
+            self.offset = (self.page_number - 1) * self.limit
+
+            if self.count > 0 and self.offset >= self.count:
+                from rest_framework.exceptions import NotFound
+
+                raise NotFound("Invalid page.")
+
+            if self.count == 0 or self.offset > self.count:
+                return []
+
+            return list(queryset[self.offset : self.offset + self.limit])
+
+        self.page_number = None
         return super().paginate_queryset(queryset, request, view)
 
+    def get_next_link(self):
+        if hasattr(self, "page_number") and self.page_number is not None:
+            if self.offset + self.limit >= self.count:
+                return None
+            url = self.request.build_absolute_uri()
+            from rest_framework.utils.urls import replace_query_param
+
+            return replace_query_param(url, "page", self.page_number + 1)
+        return super().get_next_link()
+
+    def get_previous_link(self):
+        if hasattr(self, "page_number") and self.page_number is not None:
+            if self.page_number <= 1:
+                return None
+            url = self.request.build_absolute_uri()
+            from rest_framework.utils.urls import remove_query_param, replace_query_param
+
+            if self.page_number == 2:
+                return remove_query_param(url, "page")
+            return replace_query_param(url, "page", self.page_number - 1)
+        return super().get_previous_link()
+
     def get_paginated_response(self, data):
-        return Response({
-            "total_count": self.count,
-            "count": self.count,
-            "limit": self.limit,
-            "offset": self.offset,
-            "next": self.get_next_link(),
-            "previous": self.get_previous_link(),
-            "results": data,
-        })
+        return Response(
+            {
+                "total_count": self.count,
+                "count": self.count,
+                "limit": self.limit,
+                "offset": self.offset,
+                "next": self.get_next_link(),
+                "previous": self.get_previous_link(),
+                "results": data,
+            }
+        )
 
 
 def _get_auditor_org(request):
@@ -77,6 +145,7 @@ def _get_auditor_org(request):
         req_org = request.GET.get("org") or request.GET.get("organization")
     if req_org:
         from apps.organization.models import Organization
+
         try:
             return Organization.objects.filter(Q(id=req_org) | Q(code=req_org)).first()
         except Exception:
@@ -121,6 +190,7 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
         qs = self.get_queryset()
         from django.db.models import Q
+
         actor_param = data.get("actor") or request.query_params.get("actor")
         if actor_param:
             actor_s = str(actor_param).strip()
@@ -135,17 +205,26 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         obj_param = data.get("object") or request.query_params.get("object")
         if obj_param:
             obj_s = str(obj_param).strip()
-            qs = qs.filter(
-                Q(target_object_id__icontains=obj_s)
-                | Q(target_model__icontains=obj_s)
+            qs = qs.filter(Q(target_object_id__icontains=obj_s) | Q(target_model__icontains=obj_s))
+        elif (
+            data.get("target_object_id")
+            or data.get("object_id")
+            or request.query_params.get("object_id")
+        ):
+            oid = (
+                data.get("target_object_id")
+                or data.get("object_id")
+                or request.query_params.get("object_id")
             )
-        elif data.get("target_object_id") or data.get("object_id") or request.query_params.get("object_id"):
-            oid = data.get("target_object_id") or data.get("object_id") or request.query_params.get("object_id")
             qs = qs.filter(target_object_id__icontains=str(oid).strip())
 
         if data.get("action"):
             qs = qs.filter(action=data["action"])
-        model_param = data.get("target_model") or data.get("object_type") or request.query_params.get("object_type")
+        model_param = (
+            data.get("target_model")
+            or data.get("object_type")
+            or request.query_params.get("object_type")
+        )
         if model_param:
             qs = qs.filter(target_model__iexact=str(model_param).strip())
 
@@ -168,6 +247,7 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(timestamp__lte=to_param)
         if data.get("search"):
             from django.db.models import Q
+
             s = data["search"]
             matched_ids = set()
             try:
@@ -178,27 +258,32 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
                 from apps.vendors.models import Vendor
 
                 matched_ids.update(
-                    str(uid) for uid in PurchaseRequisition.objects.filter(
+                    str(uid)
+                    for uid in PurchaseRequisition.objects.filter(
                         Q(pr_number__icontains=s) | Q(title__icontains=s)
                     ).values_list("id", flat=True)[:50]
                 )
                 matched_ids.update(
-                    str(uid) for uid in PurchaseOrder.objects.filter(
-                        po_number__icontains=s
-                    ).values_list("id", flat=True)[:50]
+                    str(uid)
+                    for uid in PurchaseOrder.objects.filter(po_number__icontains=s).values_list(
+                        "id", flat=True
+                    )[:50]
                 )
                 matched_ids.update(
-                    str(uid) for uid in SupplierInvoice.objects.filter(
+                    str(uid)
+                    for uid in SupplierInvoice.objects.filter(
                         Q(invoice_number__icontains=s) | Q(internal_reference__icontains=s)
                     ).values_list("id", flat=True)[:50]
                 )
                 matched_ids.update(
-                    str(uid) for uid in Contract.objects.filter(
-                        contract_number__icontains=s
-                    ).values_list("id", flat=True)[:50]
+                    str(uid)
+                    for uid in Contract.objects.filter(contract_number__icontains=s).values_list(
+                        "id", flat=True
+                    )[:50]
                 )
                 matched_ids.update(
-                    str(uid) for uid in Vendor.objects.filter(
+                    str(uid)
+                    for uid in Vendor.objects.filter(
                         Q(vendor_number__icontains=s) | Q(legal_name__icontains=s)
                     ).values_list("id", flat=True)[:50]
                 )
@@ -247,12 +332,22 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
                 period_days = int(period_days_raw)
                 if period_days < 0 or period_days > 3650:
                     return Response(
-                        {"error": {"code": "VALIDATION_ERROR", "message": "period_days must be between 0 and 3650."}},
+                        {
+                            "error": {
+                                "code": "VALIDATION_ERROR",
+                                "message": "period_days must be between 0 and 3650.",
+                            }
+                        },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             except (ValueError, TypeError, OverflowError):
                 return Response(
-                    {"error": {"code": "VALIDATION_ERROR", "message": "period_days must be a valid integer."}},
+                    {
+                        "error": {
+                            "code": "VALIDATION_ERROR",
+                            "message": "period_days must be a valid integer.",
+                        }
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
         else:
@@ -286,7 +381,12 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         identifier = query_serializer.validated_data.get("identifier")
         if not identifier:
             return Response(
-                {"error": {"code": "VALIDATION_ERROR", "message": "Query parameter 'identifier' is required."}},
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "Query parameter 'identifier' is required.",
+                    }
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         entity_type = query_serializer.validated_data.get("entity_type", "AUTO")
@@ -349,7 +449,12 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         obj_id = query_serializer.validated_data.get("target_object_id")
         if not model_name or not obj_id:
             return Response(
-                {"error": {"code": "VALIDATION_ERROR", "message": "Query parameters 'target_model' and 'target_object_id' are required."}},
+                {
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "Query parameters 'target_model' and 'target_object_id' are required.",
+                    }
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         org = _get_auditor_org(request)
@@ -405,7 +510,9 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
             period_days = 30
 
         org = _get_auditor_org(request)
-        data = get_auditor_dashboard_data(period_days=period_days, user=request.user, organization=org)
+        data = get_auditor_dashboard_data(
+            period_days=period_days, user=request.user, organization=org
+        )
         data["recent_logs"] = AuditLogListSerializer(data["recent_logs"], many=True).data
         data["recent_approvals"] = [
             {
@@ -606,6 +713,7 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
         if request.data.get("async") or request.query_params.get("async") == "true":
             from apps.audit.tasks import generate_auditor_export_task
+
             task = generate_auditor_export_task.delay(
                 export_type=data["export_type"],
                 export_format=data["export_format"],
@@ -724,7 +832,8 @@ def auditor_vendor_compliance_api_view(request):
     serializer.is_valid(raise_exception=True)
     org = _get_auditor_org(request)
     return Response(
-        get_vendor_compliance_audit(**serializer.validated_data, organization=org), status=status.HTTP_200_OK
+        get_vendor_compliance_audit(**serializer.validated_data, organization=org),
+        status=status.HTTP_200_OK,
     )
 
 
@@ -747,7 +856,8 @@ def auditor_sourcing_activity_api_view(request):
     serializer.is_valid(raise_exception=True)
     org = _get_auditor_org(request)
     return Response(
-        get_sourcing_activity_audit(**serializer.validated_data, organization=org), status=status.HTTP_200_OK
+        get_sourcing_activity_audit(**serializer.validated_data, organization=org),
+        status=status.HTTP_200_OK,
     )
 
 
@@ -757,7 +867,10 @@ def auditor_po_changes_api_view(request):
     serializer = POChangesQuerySerializer(data=request.query_params)
     serializer.is_valid(raise_exception=True)
     org = _get_auditor_org(request)
-    return Response(get_po_changes_audit(**serializer.validated_data, organization=org), status=status.HTTP_200_OK)
+    return Response(
+        get_po_changes_audit(**serializer.validated_data, organization=org),
+        status=status.HTTP_200_OK,
+    )
 
 
 @api_view(["GET"])
@@ -767,7 +880,8 @@ def auditor_invoice_exceptions_api_view(request):
     serializer.is_valid(raise_exception=True)
     org = _get_auditor_org(request)
     return Response(
-        get_invoice_exceptions_audit(**serializer.validated_data, organization=org), status=status.HTTP_200_OK
+        get_invoice_exceptions_audit(**serializer.validated_data, organization=org),
+        status=status.HTTP_200_OK,
     )
 
 
@@ -778,7 +892,8 @@ def auditor_contract_changes_api_view(request):
     serializer.is_valid(raise_exception=True)
     org = _get_auditor_org(request)
     return Response(
-        get_contract_changes_audit(**serializer.validated_data, organization=org), status=status.HTTP_200_OK
+        get_contract_changes_audit(**serializer.validated_data, organization=org),
+        status=status.HTTP_200_OK,
     )
 
 
@@ -803,7 +918,12 @@ def auditor_lifecycle_api_view(request):
     identifier = data.get("identifier")
     if not identifier:
         return Response(
-            {"error": {"code": "VALIDATION_ERROR", "message": "Query parameter 'identifier' is required."}},
+            {
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Query parameter 'identifier' is required.",
+                }
+            },
             status=status.HTTP_400_BAD_REQUEST,
         )
     org = _get_auditor_org(request)
@@ -850,6 +970,7 @@ def auditor_export_api_view(request):
 
     if request.data.get("async") or request.GET.get("async") == "true":
         from apps.audit.tasks import generate_auditor_export_task
+
         task = generate_auditor_export_task.delay(
             export_type=data["export_type"],
             export_format=data["export_format"],
@@ -885,4 +1006,3 @@ def auditor_export_api_view(request):
     response["X-Export-Checksum"] = export_res["checksum"]
     response["X-Export-Algorithm"] = export_res["algorithm"]
     return response
-

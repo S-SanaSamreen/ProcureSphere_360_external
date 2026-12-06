@@ -221,11 +221,17 @@ class PurchaseRequisitionSerializer(serializers.ModelSerializer):
                     )
 
         # Organization / Tenant isolation check
+        user_role = (
+            getattr(request.user, "role_code", None)
+            or (request.user.role.code if getattr(request.user, "role", None) else None)
+            if request and request.user
+            else None
+        )
         if (
             request
             and request.user
             and request.user.is_authenticated
-            and not request.user.is_superuser
+            and not (request.user.is_superuser or user_role == Role.SUPER_ADMIN)
         ):
             user_org = getattr(request.user, "organization", None) or getattr(
                 request.user, "effective_organization", None
@@ -481,6 +487,19 @@ class CanCreateRequisitionPermission(permissions.BasePermission):
 
         return True
 
+    def has_object_permission(self, request, view, obj):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        if request.user.is_superuser:
+            return True
+        role_code = getattr(request.user, "role_code", None) or (
+            request.user.role.code if hasattr(request.user, "role") and request.user.role else None
+        )
+        # DEF-001: Enforce strict object-level authorization - Requesters can only access own requisitions
+        if role_code == Role.REQUESTER:
+            return obj.requester_id == request.user.id
+        return True
+
 
 class PurchaseRequisitionViewSet(viewsets.ModelViewSet):
     queryset = (
@@ -533,37 +552,36 @@ class PurchaseRequisitionViewSet(viewsets.ModelViewSet):
             if user.department_id:
                 from apps.organization.models import Department
 
-                depts_with_approvers = Department.objects.filter(
-                    organization=user_org,
-                    users__role__code=Role.DEPT_APPROVER,
-                    users__is_active=True,
-                ).exclude(id=user.department_id)
-
-                qs = self.queryset.filter(
-                    Q(department_id=user.department_id)
-                    | Q(cost_center__manager=user)
-                    | (
-                        Q(department__organization=user_org)
-                        & ~Q(department__in=depts_with_approvers)
+                depts_with_approvers = list(
+                    Department.objects.filter(
+                        organization=user_org,
+                        users__role__code=Role.DEPT_APPROVER,
+                        users__is_active=True,
                     )
-                ).distinct()
+                    .exclude(id=user.department_id)
+                    .values_list("id", flat=True)
+                )
+
+                dept_q = Q(department_id=user.department_id) | Q(cost_center__manager=user)
+                if user_org:
+                    dept_q |= Q(department__organization=user_org) & ~Q(
+                        department_id__in=depts_with_approvers
+                    )
+                qs = self.queryset.filter(dept_q).distinct()
             elif user_org:
                 qs = self.queryset.filter(
                     Q(department__organization=user_org) | Q(cost_center__manager=user)
                 ).distinct()
             else:
                 qs = self.queryset.all()
+        elif role_code == Role.REQUESTER:
+            # DEF-001: Requesters can only access their own requisitions (prevents IDOR)
+            qs = self.queryset.filter(requester=user)
         else:
-            # Requesters: can view their own requisitions or permitted departmental requisitions
+            # Fallback for unrecognized roles: view their own requisitions
             from django.db.models import Q
 
             req_q = Q(requester=user)
-            if user.department_id:
-                req_q |= Q(department_id=user.department_id) | Q(
-                    cost_center__department_id=user.department_id
-                )
-            if user.cost_center_id:
-                req_q |= Q(cost_center_id=user.cost_center_id)
             qs = self.queryset.filter(req_q).distinct()
 
         # Multi-tenant organization enforcement
@@ -832,7 +850,12 @@ class PurchaseRequisitionViewSet(viewsets.ModelViewSet):
                 raise permissions.exceptions.PermissionDenied(
                     "You do not have permission to reject Purchase Requisitions."
                 )
-        comments = (request.data.get("comments") or request.data.get("reason") or "").strip()
+        comments = (
+            request.data.get("comments")
+            or request.data.get("reason")
+            or request.data.get("rejection_reason")
+            or ""
+        ).strip()
         if not comments:
             raise serializers.ValidationError(
                 {"comments": "Rejection comments/justification are mandatory."}
