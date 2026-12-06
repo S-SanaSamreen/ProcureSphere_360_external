@@ -96,3 +96,5 @@ black --check .
 - [`docs/demo_scripts.md`](docs/demo_scripts.md): Day-90 Technical Acceptance Demonstrations
 - [`docs/architecture.md`](docs/architecture.md): Architecture & Data Model Topology
 - [`docs/PROGRESS.md`](docs/PROGRESS.md): Delivery Progress Tracker
+- [`ck75/01_Day75_Submission_Summary.md`](ck75/01_Day75_Submission_Summary.md): Day 75 Hardening Build Checkpoint Package
+- [`QA_REMEDIATION_RESULTS/Remediation_Execution_Summary.md`](QA_REMEDIATION_RESULTS/Remediation_Execution_Summary.md): QA Remediation & Regression Evidence
