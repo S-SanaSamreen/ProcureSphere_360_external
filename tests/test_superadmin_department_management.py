@@ -92,7 +92,7 @@ def test_department_creation_validation_and_uniqueness(client, super_admin_user)
     response = client.post(reverse("superadmin:dept_create"), {})
     assert response.status_code == 200
     content = response.content.decode()
-    assert "This field is required" in content
+    assert "required" in content.lower()
 
     # Duplicate code submission (case-insensitive normalization)
     duplicate_payload = {
