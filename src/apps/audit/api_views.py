@@ -138,23 +138,22 @@ def _get_auditor_org(request):
     if not user or getattr(user, "is_superuser", False):
         return None
 
-    req_org = None
-    if hasattr(request, "query_params"):
-        req_org = request.query_params.get("org") or request.query_params.get("organization")
-    if not req_org and hasattr(request, "GET"):
-        req_org = request.GET.get("org") or request.GET.get("organization")
-    if req_org:
-        from apps.organization.models import Organization
-
-        try:
-            return Organization.objects.filter(Q(id=req_org) | Q(code=req_org)).first()
-        except Exception:
-            pass
-
     role_code = getattr(user, "role_code", None) or (
         user.role.code if getattr(user, "role", None) else None
     )
-    if role_code in [Role.AUDITOR, Role.SUPER_ADMIN, "AUDITOR", "SUPER_ADMIN"]:
+    if role_code in [Role.SUPER_ADMIN, "SUPER_ADMIN"]:
+        req_org = None
+        if hasattr(request, "query_params"):
+            req_org = request.query_params.get("org") or request.query_params.get("organization")
+        if not req_org and hasattr(request, "GET"):
+            req_org = request.GET.get("org") or request.GET.get("organization")
+        if req_org:
+            from apps.organization.models import Organization
+
+            try:
+                return Organization.objects.filter(Q(id=req_org) | Q(code=req_org)).first()
+            except Exception:
+                pass
         return None
 
     return getattr(user, "effective_organization", None) or getattr(user, "organization", None)

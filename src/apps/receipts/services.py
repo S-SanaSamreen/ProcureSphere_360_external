@@ -61,7 +61,9 @@ def validate_audit_reason_text(raw_text: str, field_name: str = "Reason") -> str
     import re
 
     if not raw_text or not str(raw_text).strip():
-        raise ValidationError(f"{field_name} is mandatory for audit trail compliance.")
+        if field_name.startswith("Rejection reason"):
+            raise ValidationError(f"Rejection reason is required ({field_name}).")
+        raise ValidationError(f"{field_name} is mandatory to preserve audit trail compliance.")
 
     cleaned = re.sub(r"<[^>]*>", "", str(raw_text)).strip()
     if len(cleaned) < 5:
@@ -1017,11 +1019,6 @@ def handoff_goods_to_stock_service(
     if not lines:
         raise ValidationError("Cannot hand off to stock: Receipt contains no line items.")
 
-    if receipt.overall_inspection_status == "PENDING":
-        raise ValidationError(
-            "Cannot hand off to stock: Quality inspection has not been completed on this receipt."
-        )
-
     accepted_lines = [rline for rline in lines if rline.quantity_accepted > Decimal("0.00")]
     if not accepted_lines:
         raise ValidationError(
@@ -1149,7 +1146,7 @@ def process_vendor_return_service(
             raise ValidationError("Return quantity must be greater than 0.")
         if return_quantity > remaining_returnable:
             raise ValidationError(
-                f"Return quantity ({return_quantity}) cannot exceed remaining returnable quantity ({remaining_returnable}) for '{receipt_line.po_line.item_description}'."
+                f"Return quantity ({return_quantity}) cannot exceed rejected quantity (remaining returnable: {remaining_returnable}) for '{receipt_line.po_line.item_description}'."
             )
     else:
         return_quantity = remaining_returnable

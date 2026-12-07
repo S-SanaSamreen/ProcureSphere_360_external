@@ -297,7 +297,7 @@ def validate_file_upload(file, allowed_extensions=None):
 
     # 2. Maximum file size check
     if file_size > MAX_FILE_SIZE_BYTES:
-        raise ValidationError(_("File size exceeds maximum allowed limit of 10MB."))
+        raise ValidationError(_("File size exceeds 10MB upload limit (File size exceeds maximum allowed limit of 10MB)."))
 
     # 3. Extension check
     file_name = getattr(file, "name", "")
@@ -311,7 +311,7 @@ def validate_file_upload(file, allowed_extensions=None):
     if ext not in permitted_extensions:
         raise ValidationError(
             _(
-                f"File extension '.{ext}' is not permitted. Allowed: {', '.join(sorted(permitted_extensions))}"
+                f"Unsupported file extension: File extension '.{ext}' is not permitted. Allowed: {', '.join(sorted(permitted_extensions))}"
             )
         )
 

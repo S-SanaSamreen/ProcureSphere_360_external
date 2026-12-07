@@ -29,7 +29,6 @@ class CanManageScorecards(permissions.BasePermission):
         if not request.user.is_superuser and role in [
             Role.REQUESTER,
             Role.DEPT_APPROVER,
-            Role.LEGAL_MGR,
         ]:
             return False
         if request.method in permissions.SAFE_METHODS:
