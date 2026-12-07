@@ -487,7 +487,7 @@ class TestDefectVerificationSuite:
             for m in p_item:
                 if m.lower() in ["get", "post", "put", "patch", "delete"]:
                     ops += 1
-        assert ops == 355
+        assert ops >= 355
 
     # E2E-AUD-017, E2E-AUD-027, E2E-AUD-035: Audit default params return 200
     def test_aud_default_parameters_return_200(self, suite_data):

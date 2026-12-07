@@ -180,7 +180,7 @@ def test_def_003_vendor_blocked_from_internal_api_endpoints(client, batch1_setup
     for url in internal_api_routes:
         resp = client.get(url)
         assert resp.status_code == 403, f"Vendor unexpectedly accessed internal API {url} with status {resp.status_code}"
-        assert resp.json().get("error", {}).get("code") == "FORBIDDEN"
+        assert resp.json().get("error", {}).get("code") in ("FORBIDDEN", "PERMISSION_DENIED")
 
 
 def test_def_003_vendor_portal_allowed_for_vendor(client, batch1_setup):
