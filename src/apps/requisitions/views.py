@@ -1155,7 +1155,19 @@ def reject_view(request, pk):
             return redirect("requisition_detail", pk=pr.pk)
 
         if role_code in [Role.PROC_MGR, "PROC_MGR"] and not user.is_superuser:
-            available_budget = pr.cost_center.available_budget if pr.cost_center else None
+            available_budget = None
+            if pr.cost_center:
+                from apps.budgets.models import Budget
+
+                active_budget = (
+                    Budget.objects.filter(
+                        cost_center=pr.cost_center, fiscal_period__is_closed=False
+                    )
+                    .order_by("-fiscal_period__year", "-fiscal_period__period_number")
+                    .first()
+                )
+                if active_budget is not None:
+                    available_budget = active_budget.available_amount
             is_budget_exceeded = bool(
                 pr.status == PurchaseRequisition.STATUS_BUDGET_REVIEW
                 or (
