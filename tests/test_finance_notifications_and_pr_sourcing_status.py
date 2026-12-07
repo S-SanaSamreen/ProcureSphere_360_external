@@ -226,6 +226,8 @@ def test_pr_status_updates_on_sourcing_and_po(base_test_data):
     assert "In Sourcing" in res.content.decode("utf-8")
 
     # 3. Generate PO linked to PR -> status moves to PO_ISSUED
+    event.status = event.STATUS_AWARDED
+    event.save(update_fields=["status"])
     po = generate_purchase_order_service(
         vendor=vendor,
         cost_center=cc,
