@@ -63,7 +63,7 @@ def validate_audit_reason_text(raw_text: str, field_name: str = "Reason") -> str
     if not raw_text or not str(raw_text).strip():
         if field_name.startswith("Rejection reason"):
             raise ValidationError(f"Rejection reason is required ({field_name}).")
-        raise ValidationError(f"{field_name} is mandatory for audit trail compliance.")
+        raise ValidationError(f"{field_name} is mandatory to preserve audit trail compliance.")
 
     cleaned = re.sub(r"<[^>]*>", "", str(raw_text)).strip()
     if len(cleaned) < 5:

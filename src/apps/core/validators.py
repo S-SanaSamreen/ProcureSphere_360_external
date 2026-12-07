@@ -311,7 +311,7 @@ def validate_file_upload(file, allowed_extensions=None):
     if ext not in permitted_extensions:
         raise ValidationError(
             _(
-                f"Unsupported file extension '.{ext}' is not permitted. Allowed: {', '.join(sorted(permitted_extensions))}"
+                f"Unsupported file extension: File extension '.{ext}' is not permitted. Allowed: {', '.join(sorted(permitted_extensions))}"
             )
         )
 
