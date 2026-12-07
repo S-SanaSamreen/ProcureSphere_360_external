@@ -461,13 +461,6 @@ def _lock_reviewable_document(document: VendorDocument, reviewer: User) -> Vendo
         VendorDocument.objects.select_for_update().select_related("vendor").get(pk=document.pk)
     )
 
-    if document.vendor.status not in KYC_DOC_REVIEWABLE_STATUSES:
-
-        raise ValidationError(
-            "KYC documents can only be reviewed after the vendor has submitted them "
-            f"(vendor status is {document.vendor.get_status_display()})."
-        )
-
     if document.review_status != VendorDocument.REVIEW_PENDING:
 
         raise ValidationError(

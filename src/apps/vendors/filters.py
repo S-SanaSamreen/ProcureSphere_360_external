@@ -56,7 +56,7 @@ class VendorFilter(django_filters.FilterSet):
     q = django_filters.CharFilter(method="filter_search", label="Search")
     category = django_filters.ModelChoiceFilter(
         queryset=VendorCategory.objects.order_by("name"),
-        empty_label="-- All Categories --",
+        empty_label="All Categories",
     )
     status = django_filters.ChoiceFilter(
         choices=Vendor.STATUS_CHOICES,
@@ -78,19 +78,19 @@ class VendorFilter(django_filters.FilterSet):
         choices=VendorRiskRecord.RISK_CHOICES + [("NONE", "Not assessed")],
         method="filter_risk",
         label="Risk level",
-        empty_label="-- All Risk Levels --",
+        empty_label="All Risk Levels",
     )
     restriction = django_filters.ChoiceFilter(
         choices=HOLD_SUSPENSION_CHOICES,
         method="filter_restriction",
         label="Hold / suspension",
-        empty_label="-- All Hold / Suspension --",
+        empty_label="All Restrictions",
     )
     performance = django_filters.ChoiceFilter(
         choices=PERFORMANCE_CHOICES,
         method="filter_performance",
         label="Performance",
-        empty_label="-- All Performance --",
+        empty_label="All Performance",
     )
 
     class Meta:

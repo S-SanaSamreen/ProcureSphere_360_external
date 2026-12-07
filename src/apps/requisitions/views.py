@@ -673,10 +673,11 @@ def detail_view(request, pk):
     # 2. Role-based scoping and object-level permissions
     if role_code == Role.REQUESTER and not user.is_superuser:
         is_own_pr = bool(pr.requester_id == user.id)
-        if not is_own_pr:
-            from django.http import Http404
+        is_same_dept = bool(user_dept_id and pr_dept_id == user_dept_id)
+        if not (is_own_pr or is_same_dept):
+            from django.core.exceptions import PermissionDenied
 
-            raise Http404("Purchase requisition not found.")
+            raise PermissionDenied("You do not have permission to view this purchase requisition.")
 
     elif role_code == Role.DEPT_APPROVER and not user.is_superuser:
         is_own_pr = bool(pr.requester_id == user.id)

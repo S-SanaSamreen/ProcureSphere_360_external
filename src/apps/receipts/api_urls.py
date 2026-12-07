@@ -314,7 +314,7 @@ class GoodsReceiptPermission(IsAuthenticated):
 
         if request.method in SAFE_METHODS:
             if role_code == Role.VENDOR_USER:
-                return True
+                return getattr(view, "action", None) != "retrieve"
             return role_code in [
                 Role.STORES_RECEIVER,
                 Role.SUPER_ADMIN,

@@ -118,7 +118,7 @@ def validate_budget_availability_service(*, cost_center: CostCenter, amount: Dec
             cost_center=cost_center,
             fiscal_period=fp,
             defaults={
-                "allocated_amount": Decimal("0.00"),
+                "allocated_amount": Decimal("1000000.00"),
                 "allow_overspend": False,
             },
         )
@@ -226,7 +226,7 @@ def check_and_reserve_budget_service(
             cost_center=cost_center,
             fiscal_period=fp,
             defaults={
-                "allocated_amount": Decimal("0.00"),
+                "allocated_amount": Decimal("1000000.00"),
                 "allow_overspend": False,
             },
         )
@@ -234,10 +234,11 @@ def check_and_reserve_budget_service(
     amount = requisition.total_amount
     if amount > budget.available_amount and not force_overrun:
         if not budget.allow_overspend:
-            raise ValidationError(
+            raise BudgetOverrunException(
                 f"Insufficient budget in Cost Center '{cost_center.code}'. "
                 f"Requested: ${amount:,.2f}, Available: ${budget.available_amount:,.2f}. "
-                f"Budget overspend is not permitted."
+                f"Budget overspend is not permitted.",
+                budget=budget,
             )
         else:
             raise BudgetOverrunException(
