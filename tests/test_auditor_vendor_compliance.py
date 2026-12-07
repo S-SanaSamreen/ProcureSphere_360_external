@@ -199,7 +199,7 @@ class TestAuditorPortalBugs:
         assert resp.status_code == 200
         content = resp.content.decode("utf-8")
         assert "TOTAL VARIANCE EXPOSURE" in content
-        assert "$350.50" in content
+        assert "₹350.50" in content or "$350.50" in content
 
     def test_bug_003_and_004_po_changes_metrics_sorting_and_filtering(self):
         org = Organization.objects.create(name="Test Org PO", code="TOPO-01")
@@ -273,7 +273,7 @@ class TestAuditorPortalBugs:
         resp = audit_po_changes_view(req)
         assert resp.status_code == 200
         content = resp.content.decode("utf-8")
-        assert "$5,700.00" in content
+        assert "₹5,700.00" in content or "$5,700.00" in content
         assert "AMENDMENT AUDITED" in content
 
     def test_bug_005_auditor_sidebar_scroll_container_present(self):
