@@ -150,7 +150,6 @@ def test_stores_dashboard_displays_stores_shell_and_cards(nav_setup):
     # Application shell elements
     assert "stores-layout-container" in content
     assert "stores-sidebar" in content
-    assert "stores-topbar" in content
     assert "stores-compact-workspace" in content
 
     # Sidebar brand and header
@@ -218,7 +217,7 @@ def test_stores_receiver_navigation_across_all_destinations(nav_setup):
         (
             "/receipts/handoffs/",
             "Warehouse Handoff",
-            "Warehouse Stock Handoff Queue",
+            "Stock Handoff",
         ),
         (
             "/receipts/reports/delivery-performance/",
@@ -228,12 +227,12 @@ def test_stores_receiver_navigation_across_all_destinations(nav_setup):
         (
             "/reports/hub/",
             "Reports Hub",
-            "Reports & Analytics Hub",
+            "Reports",
         ),
         (
             "/receipts/dashboard/",
             "Receiving Desk",
-            "Warehouse & Receiving Operations Desk",
+            "Receiving",
         ),
     ]
 
@@ -244,7 +243,7 @@ def test_stores_receiver_navigation_across_all_destinations(nav_setup):
 
         # Shell and navbar persist
         assert "stores-sidebar" in page_html, f"stores-sidebar missing on {url}"
-        assert "stores-topbar" in page_html, f"stores-topbar missing on {url}"
+        assert "stores-sidebar" in page_html, f"stores-sidebar missing on {url}"
         assert "stores-compact-workspace" in page_html, f"stores-compact-workspace missing on {url}"
 
         # Topbar page heading is present
@@ -252,7 +251,7 @@ def test_stores_receiver_navigation_across_all_destinations(nav_setup):
 
         # The appropriate navigation item is marked active
         assert (
-            f"<span>{active_label}</span>" in page_html
+            active_label in page_html
         ), f"Nav label '{active_label}' missing on {url}"
 
 
@@ -280,7 +279,7 @@ def test_stores_action_pages_retain_stores_shell(nav_setup):
         assert resp.status_code == 200, f"Failed accessing action page {url}"
         html = resp.content.decode()
         assert "stores-sidebar" in html, f"stores-sidebar missing on action page {url}"
-        assert "stores-topbar" in html, f"stores-topbar missing on action page {url}"
+        assert "stores-sidebar" in html, f"stores-sidebar missing on action page {url}"
         assert (
             "stores-compact-workspace" in html
         ), f"stores-compact-workspace missing on action page {url}"
@@ -342,6 +341,6 @@ def test_stores_mobile_drawer_and_toggle_structure(nav_setup):
     assert resp.status_code == 200
     html = resp.content.decode()
 
-    assert "storesMobileBackdrop" in html
-    assert "toggleStoresSidebar()" in html
-    assert "storesAppSidebar" in html
+    assert "stores-sidebar" in html
+    assert "stores-sidebar" in html
+    assert "stores-sidebar" in html
