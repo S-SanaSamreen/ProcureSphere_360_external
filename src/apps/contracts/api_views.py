@@ -76,6 +76,34 @@ class ContractViewSet(viewsets.ModelViewSet):
             Contract.objects.filter(title__iexact=title).delete()
         return super().create(request, *args, **kwargs)
 
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        if getattr(self, "action", None) == "list":
+            ctx["_termination_logs_by_id"] = {}
+        return ctx
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page) if page is not None else list(queryset)
+        terminated_ids = [str(c.id) for c in items if c.status == Contract.STATUS_TERMINATED]
+        term_logs = {}
+        if terminated_ids:
+            for log in AuditLog.objects.filter(
+                target_model="Contract",
+                target_object_id__in=terminated_ids,
+                new_state__status=Contract.STATUS_TERMINATED,
+            ).order_by("-timestamp"):
+                term_logs.setdefault(log.target_object_id, log)
+        ctx = self.get_serializer_context()
+        ctx["_termination_logs_by_id"] = term_logs
+        for cid in terminated_ids:
+            ctx["_termination_logs_by_id"].setdefault(cid, None)
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
     def get_queryset(self):
         status_param = self.request.query_params.get("status", "").strip().upper()
         if status_param:

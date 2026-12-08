@@ -1,8 +1,8 @@
-
 from .base import *  # noqa: F403, F405
 
 # Development settings
 DEBUG = True
+WHITENOISE_MAX_AGE = 0
 ALLOWED_HOSTS = ["*"]
 
 # Email configuration

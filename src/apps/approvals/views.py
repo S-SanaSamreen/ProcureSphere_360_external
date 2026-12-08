@@ -402,21 +402,40 @@ def approvals_inbox_view(request):
                 else:
                     status_filter = ""
 
-        pending_prs = pending_prs.select_related(
-            "requester", "department", "cost_center", "department__organization"
-        ).order_by("-updated_at")
+        pending_prs = (
+            pending_prs.select_related(
+                "requester",
+                "requester__organization",
+                "requester__department",
+                "requester__department__organization",
+                "department",
+                "department__organization",
+                "cost_center",
+                "cost_center__manager",
+                "cost_center__department",
+                "cost_center__department__organization",
+            )
+            .prefetch_related("attachments")
+            .order_by("-updated_at")
+        )
         history_prs = history_prs.select_related(
-            "requester", "department", "cost_center", "department__organization"
+            "requester",
+            "department",
+            "department__organization",
+            "cost_center",
         ).order_by("-updated_at")
 
         pending_count = pending_prs.count()
         if status_filter == "BUDGET_REVIEW":
-            has_budget_overrun = pending_prs.exists()
+            has_budget_overrun = pending_count > 0
         else:
             has_budget_overrun = pending_prs.filter(status="BUDGET_REVIEW").exists()
-            if not has_budget_overrun:
-                cc_ids = list(pending_prs.values_list("cost_center_id", flat=True).distinct())
-                cc_ids = [cid for cid in cc_ids if cid]
+            if not has_budget_overrun and pending_count > 0:
+                cc_ids = [
+                    cid
+                    for cid in pending_prs.values_list("cost_center_id", flat=True).distinct()
+                    if cid
+                ]
                 if cc_ids:
                     from apps.budgets.models import Budget
 
@@ -436,10 +455,12 @@ def approvals_inbox_view(request):
                             fiscal_period__is_closed=False,
                         ).order_by("-fiscal_period__start_date"):
                             active_budgets.setdefault(b.cost_center_id, b)
-                    for pr in pending_prs:
-                        b = active_budgets.get(pr.cost_center_id)
+                    for cc_id, total_amt in pending_prs.values_list(
+                        "cost_center_id", "total_amount"
+                    ):
+                        b = active_budgets.get(cc_id)
                         if b is not None and (
-                            b.available_amount <= 0 or pr.total_amount > b.available_amount
+                            b.available_amount <= 0 or total_amt > b.available_amount
                         ):
                             has_budget_overrun = True
                             break
@@ -456,8 +477,13 @@ def approvals_inbox_view(request):
             history_display = history_prs
 
             # Annotate inline approval eligibility and budget overrun status without altering routing rules
+            from django.db.models import Count
+
             from apps.approvals.models import ApprovalPolicy
-            from apps.approvals.services import evaluate_approval_chain
+            from apps.approvals.services import (
+                evaluate_approval_chain,
+                load_active_policies_for_module,
+            )
             from apps.budgets.models import Budget
 
             today_date = timezone.now().date()
@@ -486,6 +512,39 @@ def approvals_inbox_view(request):
                 Role.STORES_RECEIVER,
                 Role.REQUESTER,
             ]
+            preloaded_pr_policies = []
+            delegate_cache = {}
+            approve_counts_by_pr = {}
+            depts_with_other_approvers = set()
+            if pending_items and not is_restricted_role and not user.is_superuser:
+                preloaded_pr_policies = load_active_policies_for_module(ApprovalPolicy.MODULE_PR)
+                pr_str_ids = [str(pr.id) for pr in pending_items]
+                approve_counts_by_pr = {
+                    row["target_object_id"]: row["cnt"]
+                    for row in ApprovalAction.objects.filter(
+                        target_object_id__in=pr_str_ids,
+                        target_model_name="PurchaseRequisition",
+                        action=ApprovalAction.ACTION_APPROVE,
+                    )
+                    .values("target_object_id")
+                    .annotate(cnt=Count("id"))
+                }
+                pr_dept_ids = {
+                    (pr.department_id or (pr.cost_center.department_id if pr.cost_center else None))
+                    for pr in pending_items
+                }
+                pr_dept_ids.discard(None)
+                if pr_dept_ids and getattr(user, "department_id", None):
+                    depts_with_other_approvers = set(
+                        User.objects.filter(
+                            role__code=Role.DEPT_APPROVER,
+                            department_id__in=pr_dept_ids,
+                            is_active=True,
+                        )
+                        .exclude(id=user.id)
+                        .values_list("department_id", flat=True)
+                    )
+
             for pr in pending_items:
                 b = active_budgets.get(pr.cost_center_id)
                 pr.is_over_budget = bool(
@@ -530,12 +589,10 @@ def approvals_inbox_view(request):
                             department=pr.department,
                             cost_center=pr.cost_center,
                             organization=pr_org,
+                            preloaded_policies=preloaded_pr_policies,
+                            delegate_cache=delegate_cache,
                         )
-                        step_idx = ApprovalAction.objects.filter(
-                            target_object_id=str(pr.id),
-                            target_model_name="PurchaseRequisition",
-                            action=ApprovalAction.ACTION_APPROVE,
-                        ).count()
+                        step_idx = approve_counts_by_pr.get(str(pr.id), 0)
                         if chain and step_idx < len(chain):
                             step_info = chain[step_idx]
                             req_role = step_info["approver_role"]
@@ -544,9 +601,7 @@ def approvals_inbox_view(request):
                             if spec_app:
                                 can_decide = user == eff_app or user == spec_app
                             else:
-                                approver_role_code = getattr(
-                                    getattr(user, "role", None), "code", None
-                                )
+                                approver_role_code = getattr(user, "role_code", None)
                                 if (getattr(user, "role_id", None) == req_role.id) or (
                                     approver_role_code == req_role.code
                                 ):
@@ -556,20 +611,15 @@ def approvals_inbox_view(request):
                                     if (
                                         req_role.code == Role.DEPT_APPROVER
                                         and pr_dept
-                                        and user.department
+                                        and user.department_id
                                     ):
-                                        has_own_approver = (
-                                            User.objects.filter(
-                                                role__code=Role.DEPT_APPROVER,
-                                                department=pr_dept,
-                                                is_active=True,
-                                            )
-                                            .exclude(id=user.id)
-                                            .exists()
-                                        )
+                                        has_own_approver = pr_dept.id in depts_with_other_approvers
                                         can_decide = (
-                                            user.department == pr_dept
-                                            or (pr.cost_center and user == pr.cost_center.manager)
+                                            user.department_id == pr_dept.id
+                                            or (
+                                                pr.cost_center
+                                                and pr.cost_center.manager_id == user.id
+                                            )
                                             or not has_own_approver
                                         )
                                     else:

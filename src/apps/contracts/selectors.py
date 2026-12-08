@@ -26,9 +26,9 @@ def _scope_contracts_by_org(qs, user=None):
 def _scope_contract_children_by_org(qs, user=None, prefix="contract"):
     org = resolve_user_scope_organization(user)
     if org:
-        joint_q = Q(
-            **{f"{prefix}__contract_owner__organization": org}
-        ) | Q(**{f"{prefix}__contract_owner__department__organization": org})
+        joint_q = Q(**{f"{prefix}__contract_owner__organization": org}) | Q(
+            **{f"{prefix}__contract_owner__department__organization": org}
+        )
         joint_q |= Q(**{f"{prefix}__po__cost_center__department__organization": org})
         qs = qs.filter(joint_q)
     return qs
@@ -40,7 +40,15 @@ def get_contracts_qs(user=None, status=None, search=None):
     """
     qs = Contract.objects.select_related(
         "vendor", "contract_owner", "sourcing_event", "po"
-    ).prefetch_related("milestones", "obligations", "documents", "alerts", "versions")
+    ).prefetch_related(
+        "milestones",
+        "obligations",
+        "documents",
+        "documents__uploaded_by",
+        "alerts",
+        "versions",
+        "versions__approved_by",
+    )
 
     if user:
         role_code = getattr(user, "role_code", None) or (
@@ -53,8 +61,7 @@ def get_contracts_qs(user=None, status=None, search=None):
             scoped_org = getattr(user, "effective_organization", None)
             if scoped_org:
                 qs = qs.filter(
-                    Q(vendor__organization=scoped_org)
-                    | Q(contract_owner__organization=scoped_org)
+                    Q(vendor__organization=scoped_org) | Q(contract_owner__organization=scoped_org)
                 ).distinct()
 
     qs = _scope_contracts_by_org(qs, user)
@@ -94,9 +101,7 @@ def get_contract_by_id(contract_id):
 
 
 def get_contracts_pending_legal_review(user=None):
-    return _scope_contracts_by_org(
-        get_contracts_qs(status=Contract.STATUS_LEGAL_REVIEW), user
-    )
+    return _scope_contracts_by_org(get_contracts_qs(status=Contract.STATUS_LEGAL_REVIEW), user)
 
 
 def get_expiring_contracts(days=30, user=None):
@@ -353,8 +358,7 @@ def get_pending_vendor_verifications_qs(user=None):
             | Q(created_by__department__organization=scoped_org)
         )
     vendors_with_pending_docs = (
-        vendors_qs
-        .exclude(id__in=seen_vendor_ids)
+        vendors_qs.exclude(id__in=seen_vendor_ids)
         .select_related("category", "created_by")
         .prefetch_related(vendor_doc_prefetch, vendor_dispatch_prefetch)
         .distinct()

@@ -69,6 +69,10 @@ class SourcingEventSerializer(serializers.ModelSerializer):
     def get_published_at(self, obj):
         if obj.status == SourcingEvent.STATUS_DRAFT:
             return None
+        batch_map = self.context.get("_published_at_by_id") if hasattr(self, "context") else None
+        if isinstance(batch_map, dict) and str(obj.id) in batch_map:
+            log = batch_map[str(obj.id)]
+            return log.timestamp.isoformat() if log else obj.created_at.isoformat()
         log = (
             AuditLog.objects.filter(
                 target_model="SourcingEvent",
@@ -113,7 +117,8 @@ class SourcingEventSerializer(serializers.ModelSerializer):
         ).count()
 
     def get_bid_count(self, obj) -> int:
-        return obj.bids.count()
+        count = getattr(obj, "total_bid_count", None)
+        return count if count is not None else obj.bids.count()
 
     def get_award_readiness(self, obj) -> str:
         if obj.status == SourcingEvent.STATUS_BID_WINDOW:

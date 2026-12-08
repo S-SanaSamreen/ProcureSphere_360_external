@@ -103,7 +103,13 @@ class ReceiptLine(TimeStampedModel):
             insp = self.inspection
         except Exception:
             insp = None
-        if self.quantity_rejected > Decimal("0.00") or self.rejections.exists():
+        prefetched = getattr(self, "_prefetched_objects_cache", {})
+        has_rejections = (
+            bool(prefetched["rejections"])
+            if "rejections" in prefetched
+            else self.rejections.exists()
+        )
+        if self.quantity_rejected > Decimal("0.00") or has_rejections:
             return "REJECTED"
         if not insp:
             return "PENDING"
@@ -201,9 +207,7 @@ class StockItem(TimeStampedModel):
         "orders.POLine", on_delete=models.PROTECT, related_name="stock_items"
     )
     location = models.CharField(max_length=100, default="MAIN-WH")
-    quantity_on_hand = models.DecimalField(
-        max_digits=12, decimal_places=2, default=Decimal("0.00")
-    )
+    quantity_on_hand = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
 
     class Meta:
         constraints = [
@@ -232,9 +236,7 @@ class StockMovement(TimeStampedModel):
         (MOVE_OUT, "Stock Out"),
     ]
 
-    stock_item = models.ForeignKey(
-        StockItem, on_delete=models.CASCADE, related_name="movements"
-    )
+    stock_item = models.ForeignKey(StockItem, on_delete=models.CASCADE, related_name="movements")
     movement_type = models.CharField(max_length=10, choices=MOVE_CHOICES)
     quantity = models.DecimalField(max_digits=12, decimal_places=2)
     reference_number = models.CharField(max_length=50, blank=True, default="")

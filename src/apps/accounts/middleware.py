@@ -47,6 +47,15 @@ PASSIVE_POLL_PATHS = (
     "/notifications/htmx/feed/",
     "/notifications/htmx/pending-actions/",
 )
+LIGHTWEIGHT_EXEMPT_PREFIXES = (
+    "/static/",
+    "/media/",
+    "/favicon.ico",
+    "/health",
+    "/readyz",
+    "/robots.txt",
+    "/sitemap.xml",
+)
 
 
 class ForcePasswordChangeMiddleware:
@@ -56,12 +65,13 @@ class ForcePasswordChangeMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path.startswith(EXEMPT_PREFIXES):
+            return self.get_response(request)
         user = getattr(request, "user", None)
         if (
             user is not None
             and user.is_authenticated
             and getattr(user, "must_change_password", False)
-            and not request.path.startswith(EXEMPT_PREFIXES)
         ):
             return redirect("/accounts/change-password/")
         return self.get_response(request)
@@ -82,8 +92,11 @@ class SessionIdleTimeoutMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        user = getattr(request, "user", None)
         path = request.path or "/"
+        if path.startswith(LIGHTWEIGHT_EXEMPT_PREFIXES):
+            return self.get_response(request)
+
+        user = getattr(request, "user", None)
         is_exempt = path in TIMEOUT_EXEMPT_PATHS or path.startswith(TIMEOUT_EXEMPT_PREFIXES)
 
         # Check if user backed out / exited to Chrome homepage: terminate session on forward navigation

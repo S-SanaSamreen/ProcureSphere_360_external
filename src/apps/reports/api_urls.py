@@ -172,32 +172,68 @@ def dashboard_summary_view(request):
     Realized total_spend strictly aggregates paid supplier invoices (SupplierInvoice.STATUS_PAID).
     Unpaid, pending, and exception invoices are distinguished into separate accounting metrics.
     """
+    from datetime import timedelta
+
     from django.db.models import Q as _Q
     from django.db.models import Sum
+    from django.utils import timezone
 
     from apps.budgets.models import SpendLedger
-    from apps.invoices.models import SupplierInvoice
+    from apps.contracts.models import Contract
+    from apps.contracts.selectors import _scope_contracts_by_org
+    from apps.invoices.models import MatchException, SupplierInvoice
     from apps.orders.models import PurchaseOrder
     from apps.orders.selectors import scope_purchase_orders_queryset
     from apps.requisitions.models import PurchaseRequisition
     from apps.vendors.models import Vendor
     from apps.vendors.selectors import scope_vendors_queryset
 
-    pr_data = get_pr_aging_report(user=request.user)
-    spend_data = get_spend_analytics_report(user=request.user)
-    inv_data = get_invoice_exception_aging_report(user=request.user)
-    contract_data = get_contract_expiry_report(user=request.user)
-
-    # Scope invoices and ledger to tenant for breakdown metrics
+    # Scope invoices, PRs, exceptions, contracts, and ledger to tenant for breakdown metrics
     org = None
     if not request.user.is_superuser:
         org = getattr(request.user, "effective_organization", None) or getattr(
             request.user, "organization", None
         )
 
-    total_paid_spend = sum(
-        float(item.get("actual_spend") or item.get("actual") or 0.0) for item in spend_data
+    if request.user.is_superuser:
+        total_prs = PurchaseRequisition.objects.count()
+    elif org:
+        total_prs = PurchaseRequisition.objects.filter(
+            _Q(department__organization=org)
+            | _Q(cost_center__department__organization=org)
+            | _Q(requester__organization=org)
+        ).count()
+    else:
+        total_prs = 0
+
+    exc_qs = MatchException.objects.filter(status="OPEN")
+    if not request.user.is_superuser:
+        if org:
+            exc_qs = exc_qs.filter(
+                _Q(invoice__po__cost_center__department__organization=org)
+                | _Q(invoice__po__requisition__department__organization=org)
+                | _Q(invoice__vendor__organization=org)
+            )
+        else:
+            exc_qs = exc_qs.none()
+    pending_exceptions_count = exc_qs.count()
+
+    today = timezone.now().date()
+    contracts_qs = Contract.objects.filter(
+        end_date__gte=today,
+        end_date__lte=today + timedelta(days=60),
     )
+    if not request.user.is_superuser:
+        role_code = getattr(request.user, "role_code", None)
+        if role_code == Role.VENDOR_USER:
+            vendor = getattr(request.user, "vendor", None)
+            contracts_qs = contracts_qs.filter(vendor=vendor) if vendor else contracts_qs.none()
+        elif org:
+            contracts_qs = contracts_qs.filter(
+                _Q(vendor__organization=org) | _Q(contract_owner__organization=org)
+            ).distinct()
+    contracts_qs = _scope_contracts_by_org(contracts_qs, request.user)
+    expiring_contracts_count = contracts_qs.count()
 
     inv_qs = SupplierInvoice.objects.all()
     ledger_qs = SpendLedger.objects.all()
@@ -218,45 +254,33 @@ def dashboard_summary_view(request):
             | _Q(budget__cost_center__department__isnull=True)
         ).distinct()
 
-    # Direct database aggregation of paid invoices in scoped set
-    paid_invoices_spend = float(
-        inv_qs.filter(status=SupplierInvoice.STATUS_PAID).aggregate(s=Sum("total_amount"))["s"]
-        or 0.0
+    # Direct database aggregation of invoice spend in scoped set (single query)
+    inv_spend_aggs = inv_qs.aggregate(
+        paid=Sum("total_amount", filter=_Q(status=SupplierInvoice.STATUS_PAID)),
+        pending=Sum(
+            "total_amount",
+            filter=_Q(
+                status__in=[
+                    SupplierInvoice.STATUS_RECEIVED,
+                    SupplierInvoice.STATUS_VALIDATION,
+                    SupplierInvoice.STATUS_MATCHING,
+                    SupplierInvoice.STATUS_APPROVAL,
+                    SupplierInvoice.STATUS_READY_FOR_PAYMENT,
+                ]
+            ),
+        ),
+        exception=Sum("total_amount", filter=_Q(status=SupplierInvoice.STATUS_EXCEPTION)),
     )
+    total_paid_spend = float(inv_spend_aggs["paid"] or 0.0)
+    pending_invoices_spend = float(inv_spend_aggs["pending"] or 0.0)
+    exception_invoices_spend = float(inv_spend_aggs["exception"] or 0.0)
 
-    # Spend aggregated via spend analytics report service
-    spend_data_total = sum(
-        float(item.get("actual_spend") or item.get("actual") or 0.0) for item in spend_data
+    ledger_aggs = ledger_qs.aggregate(
+        actual=Sum("amount", filter=_Q(entry_type=SpendLedger.ENTRY_ACTUAL)),
+        committed=Sum("amount", filter=_Q(entry_type=SpendLedger.ENTRY_COMMITMENT)),
     )
-
-    total_paid_spend = paid_invoices_spend if paid_invoices_spend > 0 else spend_data_total
-
-    pending_invoices_spend = float(
-        inv_qs.filter(
-            status__in=[
-                SupplierInvoice.STATUS_RECEIVED,
-                SupplierInvoice.STATUS_VALIDATION,
-                SupplierInvoice.STATUS_MATCHING,
-                SupplierInvoice.STATUS_APPROVAL,
-                SupplierInvoice.STATUS_READY_FOR_PAYMENT,
-            ]
-        ).aggregate(s=Sum("total_amount"))["s"]
-        or 0.0
-    )
-
-    exception_invoices_spend = float(
-        inv_qs.filter(status=SupplierInvoice.STATUS_EXCEPTION).aggregate(s=Sum("total_amount"))["s"]
-        or 0.0
-    )
-
-    actual_ledger_spend = float(
-        ledger_qs.filter(entry_type=SpendLedger.ENTRY_ACTUAL).aggregate(s=Sum("amount"))["s"] or 0.0
-    )
-
-    committed_ledger_spend = float(
-        ledger_qs.filter(entry_type=SpendLedger.ENTRY_COMMITMENT).aggregate(s=Sum("amount"))["s"]
-        or 0.0
-    )
+    actual_ledger_spend = float(ledger_aggs["actual"] or 0.0)
+    committed_ledger_spend = float(ledger_aggs["committed"] or 0.0)
 
     # Reconcile total_spend with paid invoices and actual spend ledger
     if total_paid_spend > 0 and actual_ledger_spend == 0.0:
@@ -267,9 +291,7 @@ def dashboard_summary_view(request):
     reconciled_total_spend = total_paid_spend if total_paid_spend > 0 else actual_ledger_spend
 
     summary = {
-        "total_prs": (
-            len(pr_data) if not request.user.is_superuser else PurchaseRequisition.objects.count()
-        ),
+        "total_prs": total_prs,
         "total_pos": scope_purchase_orders_queryset(
             PurchaseOrder.objects.all(), request.user
         ).count(),
@@ -279,10 +301,8 @@ def dashboard_summary_view(request):
         "exception_spend": exception_invoices_spend,
         "actual_ledger_spend": actual_ledger_spend,
         "committed_ledger_spend": committed_ledger_spend,
-        "pending_exceptions": len([item for item in inv_data if item["status"] == "OPEN"]),
-        "expiring_contracts": len(
-            [item for item in contract_data if 0 <= item["days_to_expiry"] <= 60]
-        ),
+        "pending_exceptions": pending_exceptions_count,
+        "expiring_contracts": expiring_contracts_count,
         "vendor_count": scope_vendors_queryset(Vendor.objects.all(), request.user).count(),
     }
     return Response(summary, status=status.HTTP_200_OK)

@@ -104,26 +104,55 @@ class SourcingEventViewSet(
         return qs
 
     def list(self, request, *args, **kwargs):
+        from django.db.models import Count, Q
+
+        from apps.audit.models import AuditLog
+
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
 
         base_qs = get_sourcing_events_for_user(self.request.user)
+        agg = base_qs.aggregate(
+            total_events=Count("id", distinct=True),
+            bidding_open=Count(
+                "id", filter=Q(status=SourcingEvent.STATUS_BID_WINDOW), distinct=True
+            ),
+            technical_review=Count(
+                "id", filter=Q(status=SourcingEvent.STATUS_TECHNICAL_REVIEW), distinct=True
+            ),
+            award_approval=Count(
+                "id", filter=Q(status=SourcingEvent.STATUS_AWARD_APPROVAL), distinct=True
+            ),
+        )
         summary = {
-            "total_events": base_qs.count(),
-            "bidding_open": base_qs.filter(status=SourcingEvent.STATUS_BID_WINDOW).count(),
-            "technical_review": base_qs.filter(
-                status=SourcingEvent.STATUS_TECHNICAL_REVIEW
-            ).count(),
-            "award_approval": base_qs.filter(status=SourcingEvent.STATUS_AWARD_APPROVAL).count(),
+            "total_events": agg["total_events"] or 0,
+            "bidding_open": agg["bidding_open"] or 0,
+            "technical_review": agg["technical_review"] or 0,
+            "award_approval": agg["award_approval"] or 0,
         }
 
+        items = list(page) if page is not None else list(queryset)
+        non_draft_ids = [str(e.id) for e in items if e.status != SourcingEvent.STATUS_DRAFT]
+        published_logs = {}
+        if non_draft_ids:
+            for log in (
+                AuditLog.objects.filter(
+                    target_model="SourcingEvent",
+                    target_object_id__in=non_draft_ids,
+                )
+                .filter(Q(action="PUBLISH") | Q(new_state__status__in=["PUBLISHED", "BID_WINDOW"]))
+                .order_by("timestamp")
+            ):
+                published_logs.setdefault(log.target_object_id, log)
+        ctx = self.get_serializer_context()
+        ctx["_published_at_by_id"] = {eid: published_logs.get(eid) for eid in non_draft_ids}
+
+        serializer = self.get_serializer(items, many=True, context=ctx)
         if page is not None:
-            serializer = self.get_serializer(page, many=True)
             res = self.get_paginated_response(serializer.data)
             res.data["summary"] = summary
             return res
 
-        serializer = self.get_serializer(queryset, many=True)
         return Response({"results": serializer.data, "summary": summary})
 
     def get_object(self):

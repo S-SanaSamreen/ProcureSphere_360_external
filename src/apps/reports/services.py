@@ -338,22 +338,29 @@ def get_spend_analytics_report(
 
 def get_sourcing_cycle_time_report(user=None):
     """3. Sourcing cycle time and bid participation"""
-    events = SourcingEvent.objects.prefetch_related("bids", "invitations").all()
+    from django.db.models import Count, Q
+
+    events = SourcingEvent.objects.annotate(
+        _invite_count=Count("invitations", distinct=True),
+        _submitted_bid_count=Count(
+            "bids",
+            filter=~Q(bids__status__in=["DRAFT", "WITHDRAWN"]),
+            distinct=True,
+        ),
+    )
     if user and not getattr(user, "is_superuser", False):
         org = getattr(user, "effective_organization", None)
         if org:
-            from django.db.models import Q as _Q
-
             events = events.filter(
-                _Q(requisition__department__organization=org)
-                | _Q(requisition__isnull=True, created_by__organization=org)
+                Q(requisition__department__organization=org)
+                | Q(requisition__isnull=True, created_by__organization=org)
             )
         else:
             events = events.none()
     report_data = []
     for e in events:
-        bid_count = e.bids.exclude(status__in=["DRAFT", "WITHDRAWN"]).count()
-        invite_count = e.invitations.count()
+        bid_count = e._submitted_bid_count
+        invite_count = e._invite_count
         start_dt = e.bid_start_date.strftime("%Y-%m-%d") if e.bid_start_date else "N/A"
         end_dt = e.bid_end_date.strftime("%Y-%m-%d") if e.bid_end_date else "N/A"
         report_data.append(
@@ -421,8 +428,13 @@ def get_receipt_rejection_report(
             "receipt__po__vendor",
             "po_line",
             "receipt__received_by",
+            "inspection",
         )
-        .prefetch_related("rejections")
+        .prefetch_related(
+            "rejections",
+            "receipt__lines",
+            "receipt__lines__stock_handoff",
+        )
         .all()
         .order_by("-receipt__received_date", "receipt__grn_number")
     )
@@ -496,8 +508,9 @@ def get_receipt_rejection_report(
             round((qty_rejected / qty_received * 100.0), 2) if qty_received > 0 else 0.0
         )
 
-        # Rejection & Return evidence
-        rej = rl.rejections.first()
+        # Rejection & Return evidence (use prefetched cache instead of .first() N+1 query)
+        prefetched_rejections = list(rl.rejections.all())
+        rej = min(prefetched_rejections, key=lambda r: str(r.pk)) if prefetched_rejections else None
         rejection_reason = rej.rejection_reason if rej else ""
         if rej and rej.returned_to_vendor:
             return_status = "RETURNED"
@@ -534,11 +547,16 @@ def get_receipt_delivery_performance_summary(
     start_date=None,
     end_date=None,
     vendor=None,
+    report_rows=None,
 ):
     """
     Computes aggregated summary KPIs for receipt, rejection, and delivery performance.
     """
-    report = get_receipt_rejection_report(start_date=start_date, end_date=end_date, vendor=vendor)
+    report = (
+        report_rows
+        if report_rows is not None
+        else get_receipt_rejection_report(start_date=start_date, end_date=end_date, vendor=vendor)
+    )
     total_lines = len(report)
     total_grns = len({r["grn_number"] for r in report})
     total_qty_received = sum(r["qty_received"] for r in report)

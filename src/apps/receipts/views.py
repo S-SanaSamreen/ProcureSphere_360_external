@@ -1338,6 +1338,7 @@ def receipt_delivery_performance_report_view(request):
         start_date=start_date,
         end_date=end_date,
         vendor=vendor,
+        report_rows=report_lines if (not po_number and not status_param) else None,
     )
 
     # Handle direct export

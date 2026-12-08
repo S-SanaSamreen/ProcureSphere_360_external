@@ -483,21 +483,36 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
         pct = (total_received / total_ordered) * Decimal("100.0")
         return min(100.0, round(float(pct), 1))
 
+    def _get_prefetched_or_none(self, obj, rel_name):
+        cache = getattr(obj, "_prefetched_objects_cache", None)
+        if cache is not None and rel_name in cache:
+            return cache[rel_name]
+        return None
+
+    def _get_latest_amendment(self, obj):
+        amendments = self._get_prefetched_or_none(obj, "amendments")
+        if amendments is not None:
+            return max(amendments, key=lambda a: a.amendment_number) if amendments else None
+        return obj.amendments.order_by("-amendment_number").first()
+
     def get_delivery_schedules_count(self, obj):
-        return obj.delivery_schedules.count()
+        schedules = self._get_prefetched_or_none(obj, "delivery_schedules")
+        return len(schedules) if schedules is not None else obj.delivery_schedules.count()
 
     def get_invoices_count(self, obj):
-        return obj.invoices.count()
+        invoices = self._get_prefetched_or_none(obj, "invoices")
+        return len(invoices) if invoices is not None else obj.invoices.count()
 
     def get_amendments_count(self, obj):
-        return obj.amendments.count()
+        amendments = self._get_prefetched_or_none(obj, "amendments")
+        return len(amendments) if amendments is not None else obj.amendments.count()
 
     def get_latest_amendment_reason(self, obj):
-        latest = obj.amendments.order_by("-amendment_number").first()
+        latest = self._get_latest_amendment(obj)
         return latest.reason if latest else ""
 
     def get_latest_amendment_date(self, obj):
-        latest = obj.amendments.order_by("-amendment_number").first()
+        latest = self._get_latest_amendment(obj)
         return latest.created_at.isoformat() if latest else None
 
 
@@ -516,6 +531,7 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             "lines",
             "amendments",
             "amendments__requested_by",
+            "amendments__approved_by",
             "delivery_schedules",
             "delivery_schedules__po_line",
             "invoices",
