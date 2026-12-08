@@ -109,7 +109,19 @@ class ApprovalActionFilter(django_filters.FilterSet):
 
 
 class ApprovalPolicyViewSet(viewsets.ModelViewSet):
-    queryset = ApprovalPolicy.objects.all().order_by("name")
+    queryset = (
+        ApprovalPolicy.objects.select_related(
+            "organization",
+            "department",
+            "cost_center",
+            "exception_department",
+            "exception_cost_center",
+            "exception_approver_role",
+            "exception_specific_approver",
+        )
+        .prefetch_related("departments", "cost_centers")
+        .order_by("name")
+    )
     serializer_class = ApprovalPolicySerializer
     permission_classes = [IsAuthenticated, CanManageApprovalPolicy]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]

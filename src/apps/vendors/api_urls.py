@@ -534,7 +534,6 @@ class VendorViewSet(viewsets.ModelViewSet):
                 queryset=VendorRiskRecord.objects.select_related("assessed_by").order_by(
                     "-created_at"
                 ),
-                to_attr="_prefetched_risk_records",
             ),
             Prefetch(
                 "scorecards",

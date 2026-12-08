@@ -77,9 +77,17 @@ class ContractSerializer(serializers.ModelSerializer):
             "terminated_at",
         )
 
-    def get_termination_reason(self, obj):
-        if obj.status != Contract.STATUS_TERMINATED:
-            return None
+    def _get_termination_audit_log(self, obj):
+        if hasattr(obj, "_termination_audit_log_cache"):
+            return obj._termination_audit_log_cache
+
+        batch_map = (
+            self.context.get("_termination_logs_by_id") if hasattr(self, "context") else None
+        )
+        if isinstance(batch_map, dict) and str(obj.id) in batch_map:
+            obj._termination_audit_log_cache = batch_map[str(obj.id)]
+            return obj._termination_audit_log_cache
+
         from apps.audit.models import AuditLog
 
         log = (
@@ -91,6 +99,13 @@ class ContractSerializer(serializers.ModelSerializer):
             .order_by("-timestamp")
             .first()
         )
+        obj._termination_audit_log_cache = log
+        return log
+
+    def get_termination_reason(self, obj):
+        if obj.status != Contract.STATUS_TERMINATED:
+            return None
+        log = self._get_termination_audit_log(obj)
         if log and isinstance(log.new_state, dict):
             return log.new_state.get("reason")
         return None
@@ -98,17 +113,7 @@ class ContractSerializer(serializers.ModelSerializer):
     def get_terminated_at(self, obj):
         if obj.status != Contract.STATUS_TERMINATED:
             return None
-        from apps.audit.models import AuditLog
-
-        log = (
-            AuditLog.objects.filter(
-                target_model="Contract",
-                target_object_id=str(obj.id),
-                new_state__status=Contract.STATUS_TERMINATED,
-            )
-            .order_by("-timestamp")
-            .first()
-        )
+        log = self._get_termination_audit_log(obj)
         if log:
             return log.timestamp.isoformat()
         return obj.updated_at.isoformat()

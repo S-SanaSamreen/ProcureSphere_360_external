@@ -232,18 +232,20 @@ def get_governance_metrics(user=None) -> dict:
     annotated = annotate_governance(base_qs)
     high_risk = annotated.filter(latest_risk_level=VendorRiskRecord.RISK_LEVEL_HIGH)
     perf_issues = annotated.filter(latest_composite_score__lt=PERFORMANCE_ISSUE_THRESHOLD)
+    high_risk_ids = set(high_risk.values_list("id", flat=True))
+    perf_issue_ids = set(perf_issues.values_list("id", flat=True))
     today = timezone.now().date()
     expired_docs = base_qs.filter(status=Vendor.STATUS_ACTIVE, documents__expiry_date__lt=today)
     attention_ids = (
-        set(high_risk.values_list("id", flat=True))
-        | set(perf_issues.values_list("id", flat=True))
+        high_risk_ids
+        | perf_issue_ids
         | set(expired_docs.values_list("id", flat=True))
         | set(base_qs.filter(status=Vendor.STATUS_ON_HOLD).values_list("id", flat=True))
     )
     counts.update(
         {
-            "high_risk": high_risk.count(),
-            "performance_issues": perf_issues.count(),
+            "high_risk": len(high_risk_ids),
+            "performance_issues": len(perf_issue_ids),
             "requiring_attention": len(attention_ids),
         }
     )

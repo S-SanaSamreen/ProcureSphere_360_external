@@ -18,8 +18,10 @@ OPEN_EVENT_STATUSES = [
 def get_all_sourcing_events():
     return (
         SourcingEvent.objects.select_related("requisition")
+        .prefetch_related("requisition__lines")
         .annotate(
             invite_count=Count("invitations", distinct=True),
+            total_bid_count=Count("bids", distinct=True),
             submitted_bid_count=Count(
                 "bids",
                 filter=Q(bids__status__in=[VendorBid.STATUS_SUBMITTED, VendorBid.STATUS_AMENDED]),

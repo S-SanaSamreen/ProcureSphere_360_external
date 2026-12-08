@@ -333,7 +333,6 @@ def sourcing_detail_view(request, event_id):
     bid_portal_rows = []
     bid_portal_summary = None
     if caps["can_read_bids"] and event.status != SourcingEvent.STATUS_DRAFT:
-        services.sync_event_window_status(event=event)
         bid_portal_rows = get_bid_portal_rows(event)
         responses = (VendorBid.STATUS_SUBMITTED, VendorBid.STATUS_AMENDED)
         bid_portal_summary = {

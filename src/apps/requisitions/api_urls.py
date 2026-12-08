@@ -118,7 +118,24 @@ class PurchaseRequisitionSerializer(serializers.ModelSerializer):
             return cache[cache_key]
 
         from apps.approvals.models import ApprovalPolicy
-        from apps.approvals.services import evaluate_approval_chain
+        from apps.approvals.services import (
+            evaluate_approval_chain,
+            load_active_policies_for_module,
+        )
+
+        request_obj = self.context.get("request")
+        preloaded_policies = self.context.get("_preloaded_pr_policies")
+        delegate_cache = self.context.get("_delegate_cache")
+        if preloaded_policies is None and request_obj is not None:
+            preloaded_policies = getattr(request_obj, "_preloaded_pr_policies", None)
+            if preloaded_policies is None:
+                preloaded_policies = load_active_policies_for_module(ApprovalPolicy.MODULE_PR)
+                setattr(request_obj, "_preloaded_pr_policies", preloaded_policies)
+        if delegate_cache is None and request_obj is not None:
+            delegate_cache = getattr(request_obj, "_delegate_cache", None)
+            if delegate_cache is None:
+                delegate_cache = {}
+                setattr(request_obj, "_delegate_cache", delegate_cache)
 
         try:
             chain = evaluate_approval_chain(
@@ -126,6 +143,8 @@ class PurchaseRequisitionSerializer(serializers.ModelSerializer):
                 amount=amount,
                 department=dept,
                 cost_center=cc,
+                preloaded_policies=preloaded_policies,
+                delegate_cache=delegate_cache,
             )
             steps = []
             for s in chain:
@@ -503,7 +522,15 @@ class CanCreateRequisitionPermission(permissions.BasePermission):
 
 class PurchaseRequisitionViewSet(viewsets.ModelViewSet):
     queryset = (
-        PurchaseRequisition.objects.select_related("requester", "department", "cost_center")
+        PurchaseRequisition.objects.select_related(
+            "requester",
+            "requester__organization",
+            "department",
+            "department__organization",
+            "cost_center",
+            "cost_center__department",
+            "cost_center__department__organization",
+        )
         .prefetch_related("lines", "attachments")
         .all()
         .order_by("-created_at")

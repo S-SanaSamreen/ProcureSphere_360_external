@@ -113,7 +113,7 @@ MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.gzip.GZipMiddleware",
     "corsheaders.middleware.CorsMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    "apps.core.middleware.StatelessSkipSessionMiddleware",
     "apps.core.middleware.ApiSlashMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -181,6 +181,8 @@ if DB_ENGINE == "django.db.backends.sqlite3":
 elif env.str("DATABASE_URL", default=""):
 
     DATABASES = {"default": env.db("DATABASE_URL")}
+    DATABASES["default"].setdefault("CONN_MAX_AGE", env.int("DB_CONN_MAX_AGE", default=60))
+    DATABASES["default"].setdefault("CONN_HEALTH_CHECKS", True)
 
 else:
 
@@ -192,7 +194,8 @@ else:
             "PASSWORD": env("DB_PASSWORD"),
             "HOST": env("DB_HOST"),
             "PORT": env("DB_PORT"),
-            "CONN_MAX_AGE": 60,
+            "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 
@@ -240,6 +243,7 @@ STORAGES = {
 }
 
 WHITENOISE_USE_FINDERS = True
+WHITENOISE_MAX_AGE = env.int("WHITENOISE_MAX_AGE", default=86400)
 
 
 MEDIA_URL = "/media/"
@@ -328,6 +332,25 @@ if REDIS_URL.startswith("rediss://"):
 CELERY_BROKER_URL = REDIS_URL
 
 CELERY_RESULT_BACKEND = REDIS_URL
+
+if os.environ.get("REDIS_URL", "").strip() and not _is_test_env:
+    _redis_cache_options = {
+        "socket_connect_timeout": 1,
+        "socket_timeout": 1,
+    }
+    if REDIS_URL.startswith("rediss://"):
+        import ssl
+
+        _redis_cache_options["ssl_cert_reqs"] = ssl.CERT_NONE
+
+    CACHES = {
+        "default": {
+            "BACKEND": "apps.core.cache.SafeRedisCache",
+            "LOCATION": REDIS_URL,
+            "OPTIONS": _redis_cache_options,
+        }
+    }
+    SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 
 CELERY_ACCEPT_CONTENT = ["json"]
 

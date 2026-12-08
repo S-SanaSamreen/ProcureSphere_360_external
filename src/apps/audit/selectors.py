@@ -35,35 +35,47 @@ def is_entity_authorized_for_org(target_model: str, target_object_id: str, organ
         return PurchaseRequisition.objects.filter(q, department__organization=organization).exists()
     elif m == "PurchaseOrder":
         q = Q(po_number=target_object_id) | (Q(id=obj_uuid) if obj_uuid else Q())
-        return PurchaseOrder.objects.filter(q).filter(
-            Q(cost_center__department__organization=organization)
-            | Q(requisition__department__organization=organization)
-            | Q(vendor__organization=organization)
-        ).exists()
+        return (
+            PurchaseOrder.objects.filter(q)
+            .filter(
+                Q(cost_center__department__organization=organization)
+                | Q(requisition__department__organization=organization)
+                | Q(vendor__organization=organization)
+            )
+            .exists()
+        )
     elif m == "Vendor":
         q = Q(vendor_number=target_object_id) | (Q(id=obj_uuid) if obj_uuid else Q())
         return Vendor.objects.filter(q, organization=organization).exists()
     elif m == "SupplierInvoice":
         q = Q(invoice_number=target_object_id) | (Q(id=obj_uuid) if obj_uuid else Q())
-        return SupplierInvoice.objects.filter(q).filter(
-            Q(po__cost_center__department__organization=organization)
-            | Q(vendor__organization=organization)
-        ).exists()
+        return (
+            SupplierInvoice.objects.filter(q)
+            .filter(
+                Q(po__cost_center__department__organization=organization)
+                | Q(vendor__organization=organization)
+            )
+            .exists()
+        )
     elif m == "Contract":
         q = Q(contract_number=target_object_id) | (Q(id=obj_uuid) if obj_uuid else Q())
         return Contract.objects.filter(q, vendor__organization=organization).exists()
     elif m == "SourcingEvent":
         q = Q(event_number=target_object_id) | (Q(id=obj_uuid) if obj_uuid else Q())
-        return SourcingEvent.objects.filter(q, requisition__department__organization=organization).exists()
+        return SourcingEvent.objects.filter(
+            q, requisition__department__organization=organization
+        ).exists()
     elif m == "ApprovalAction":
         q = Q(id=obj_uuid) if obj_uuid else Q()
-        return ApprovalAction.objects.filter(q).filter(
-            Q(actor__organization=organization)
-            | Q(created_by__organization=organization)
-        ).exists()
+        return (
+            ApprovalAction.objects.filter(q)
+            .filter(Q(actor__organization=organization) | Q(created_by__organization=organization))
+            .exists()
+        )
     elif m == "User":
         q = Q(id=obj_uuid) if obj_uuid else Q(email=target_object_id)
         from apps.accounts.models import User
+
         return User.objects.filter(q, organization=organization).exists()
     return True
 
@@ -93,7 +105,9 @@ def get_organization_scoped_entity_ids(organization) -> Dict[str, List[str]]:
         return list(set(raw + [x.replace("-", "") for x in raw]))
 
     pr_ids = _to_str_ids(
-        PurchaseRequisition.objects.filter(department__organization=organization).values_list("id", flat=True)
+        PurchaseRequisition.objects.filter(department__organization=organization).values_list(
+            "id", flat=True
+        )
     )
     po_ids = _to_str_ids(
         PurchaseOrder.objects.filter(
@@ -115,8 +129,16 @@ def get_organization_scoped_entity_ids(organization) -> Dict[str, List[str]]:
         Contract.objects.filter(vendor__organization=organization).values_list("id", flat=True)
     )
     se_ids = _to_str_ids(
-        SourcingEvent.objects.filter(requisition__department__organization=organization).values_list("id", flat=True)
+        SourcingEvent.objects.filter(
+            requisition__department__organization=organization
+        ).values_list("id", flat=True)
     )
+
+    from apps.accounts.models import User
+
+    org_user_rows = list(User.objects.filter(organization=organization).values_list("id", "email"))
+    usr_ids = list({str(uid) for uid, _ in org_user_rows})
+    org_emails = [email.lower() for _, email in org_user_rows if email]
 
     bundle = {
         "pr_ids": pr_ids,
@@ -125,6 +147,8 @@ def get_organization_scoped_entity_ids(organization) -> Dict[str, List[str]]:
         "inv_ids": inv_ids,
         "con_ids": con_ids,
         "se_ids": se_ids,
+        "usr_ids": usr_ids,
+        "org_emails": org_emails,
     }
 
     if len(_ORG_ENTITY_IDS_CACHE) > 500:
@@ -150,10 +174,9 @@ def get_scoped_audit_logs_queryset(base_qs=None, organization=None):
     actor_in_org_q = Q(actor__organization=organization)
     ids_bundle = get_organization_scoped_entity_ids(organization)
 
-    from apps.accounts.models import User
     org_ids = [str(organization.id), str(organization.id).replace("-", "")]
-    usr_ids = list(set([str(x) for x in User.objects.filter(organization=organization).values_list("id", flat=True)]))
-    org_emails = [u.lower() for u in User.objects.filter(organization=organization).values_list("email", flat=True) if u]
+    usr_ids = ids_bundle.get("usr_ids", [])
+    org_emails = ids_bundle.get("org_emails", [])
 
     entity_matches_q = (
         Q(target_model="Organization", target_object_id__in=org_ids)
@@ -167,11 +190,22 @@ def get_scoped_audit_logs_queryset(base_qs=None, organization=None):
         | Q(target_model="SourcingEvent", target_object_id__in=ids_bundle["se_ids"])
     )
 
-    business_models = ["Organization", "User", "PurchaseRequisition", "PurchaseOrder", "Vendor", "SupplierInvoice", "Contract", "SourcingEvent"]
+    business_models = [
+        "Organization",
+        "User",
+        "PurchaseRequisition",
+        "PurchaseOrder",
+        "Vendor",
+        "SupplierInvoice",
+        "Contract",
+        "SourcingEvent",
+    ]
     generic_actor_q = actor_in_org_q & ~Q(target_model__in=business_models)
 
     null_actor_failed_login_q = Q(actor__isnull=True, action=AuditLog.ACTION_LOGIN_FAILED) & (
-        Q(target_object_id__in=usr_ids) | Q(target_object_id__in=org_emails) | Q(new_state__email__in=org_emails)
+        Q(target_object_id__in=usr_ids)
+        | Q(target_object_id__in=org_emails)
+        | Q(new_state__email__in=org_emails)
     )
 
     return base_qs.filter(entity_matches_q | generic_actor_q | null_actor_failed_login_q)
@@ -194,7 +228,9 @@ def get_audit_logs(
     Retrieves filtered and paginated immutable AuditLog records with actor prefetching,
     scoped strictly to the authorized organization.
     """
-    qs = get_scoped_audit_logs_queryset(AuditLog.objects.select_related("actor").all(), organization=organization)
+    qs = get_scoped_audit_logs_queryset(
+        AuditLog.objects.select_related("actor").all(), organization=organization
+    )
 
     if actor_id:
         qs = qs.filter(actor_id=actor_id)
@@ -248,19 +284,22 @@ def get_audit_metrics(period_days: int = 30, organization: Optional[Any] = None)
         since_date = now - timedelta(days=period_days)
     except OverflowError:
         since_date = now - timedelta(days=365)
-    base_qs = get_scoped_audit_logs_queryset(AuditLog.objects.filter(timestamp__gte=since_date), organization=organization)
+    base_qs = get_scoped_audit_logs_queryset(
+        AuditLog.objects.filter(timestamp__gte=since_date), organization=organization
+    )
     all_time_qs = get_scoped_audit_logs_queryset(AuditLog.objects.all(), organization=organization)
 
-    total_logs_period = base_qs.count()
-    total_logs_all_time = all_time_qs.count()
-
-    # Action counts breakdown
+    # Action counts breakdown (compute totals from grouped counts to avoid 2 extra full scans)
     action_counts_raw = base_qs.values("action").annotate(count=Count("id")).order_by("-count")
     action_distribution = {item["action"]: item["count"] for item in action_counts_raw}
+    total_logs_period = sum(action_distribution.values())
 
     # All-time action distribution fallback to ensure charts/KPIs reflect real DB data
-    all_time_action_counts_raw = all_time_qs.values("action").annotate(count=Count("id")).order_by("-count")
+    all_time_action_counts_raw = (
+        all_time_qs.values("action").annotate(count=Count("id")).order_by("-count")
+    )
     all_time_action_dist = {item["action"]: item["count"] for item in all_time_action_counts_raw}
+    total_logs_all_time = sum(all_time_action_dist.values())
     effective_action_dist = action_distribution if action_distribution else all_time_action_dist
 
     # Target model breakdown
@@ -269,7 +308,9 @@ def get_audit_metrics(period_days: int = 30, organization: Optional[Any] = None)
     )
     model_distribution = {item["target_model"]: item["count"] for item in model_counts_raw}
     if not model_distribution:
-        all_time_model_raw = all_time_qs.values("target_model").annotate(count=Count("id")).order_by("-count")[:10]
+        all_time_model_raw = (
+            all_time_qs.values("target_model").annotate(count=Count("id")).order_by("-count")[:10]
+        )
         model_distribution = {item["target_model"]: item["count"] for item in all_time_model_raw}
 
     # Top active actors
@@ -335,7 +376,9 @@ def get_audit_metrics(period_days: int = 30, organization: Optional[Any] = None)
     }
 
 
-def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=None) -> Dict[str, Any]:
+def get_auditor_dashboard_data(
+    period_days: int = 30, user=None, organization=None
+) -> Dict[str, Any]:
     """
     Aggregates full data bundle for the Compliance Auditor Dashboard:
     KPI cards, compliance exceptions, recent audit feed, approval feed, and charts.
@@ -345,13 +388,19 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
         user.role.code if getattr(user, "role", None) else None
     )
     is_auditor_or_admin = (
-        user.is_superuser
-        or role_code in [Role.AUDITOR, Role.SUPER_ADMIN, "AUDITOR", "SUPER_ADMIN"]
-    ) if user else False
+        (
+            user.is_superuser
+            or role_code in [Role.AUDITOR, Role.SUPER_ADMIN, "AUDITOR", "SUPER_ADMIN"]
+        )
+        if user
+        else False
+    )
 
     scoped_org = organization
     if not scoped_org and user and not is_auditor_or_admin:
-        scoped_org = getattr(user, "effective_organization", None) or getattr(user, "organization", None)
+        scoped_org = getattr(user, "effective_organization", None) or getattr(
+            user, "organization", None
+        )
     metrics = get_audit_metrics(period_days=period_days, organization=scoped_org)
 
     # 1. High-Priority Compliance Warnings
@@ -363,7 +412,9 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
         is_fulfilled=False, due_date__lt=timezone.now().date()
     )
     active_contract_alerts_q = ContractAlert.objects.filter(is_processed=False)
-    recent_approvals_q = ApprovalAction.objects.select_related("actor", "actor__role", "policy_step")
+    recent_approvals_q = ApprovalAction.objects.select_related(
+        "actor", "actor__role", "policy_step"
+    )
     domain_counts = {}
     total_prs_q = PurchaseRequisition.objects.all()
     total_sourcing_q = SourcingEvent.objects.all()
@@ -424,8 +475,7 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
         total_vendors_q = total_vendors_q.filter(vendor_org_q)
 
     open_exceptions = list(
-        open_exceptions_q.select_related("invoice", "invoice__vendor")
-        .order_by("-created_at")[:10]
+        open_exceptions_q.select_related("invoice", "invoice__vendor").order_by("-created_at")[:10]
     )
 
     suspended_vendors = list(
@@ -433,7 +483,9 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
     )
 
     overdue_obligations = list(
-        overdue_obligations_q.select_related("contract", "contract__vendor").order_by("due_date")[:10]
+        overdue_obligations_q.select_related("contract", "contract__vendor").order_by("due_date")[
+            :10
+        ]
     )
 
     active_contract_alerts = list(
@@ -441,7 +493,9 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
     )
 
     # 2. Activity Feeds (Multi-Tenant Audit Trail)
-    logs_qs = get_scoped_audit_logs_queryset(AuditLog.objects.select_related("actor"), organization=scoped_org)
+    logs_qs = get_scoped_audit_logs_queryset(
+        AuditLog.objects.select_related("actor"), organization=scoped_org
+    )
     recent_logs = list(logs_qs.order_by("-timestamp")[:25])
 
     user_role = getattr(user, "role_code", None) or (
@@ -455,7 +509,9 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
 
     appr_qs = ApprovalAction.objects.select_related("actor", "policy_step")
     if scoped_org:
-        appr_qs = appr_qs.filter(Q(actor__organization=scoped_org) | Q(created_by__organization=scoped_org))
+        appr_qs = appr_qs.filter(
+            Q(actor__organization=scoped_org) | Q(created_by__organization=scoped_org)
+        )
     elif not is_auditor_or_admin:
         appr_qs = appr_qs.none()
     recent_approvals = list(appr_qs.order_by("-created_at")[:15])
@@ -467,9 +523,15 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
             suspended=Count("id", filter=Q(status__in=["ON_HOLD", "SUSPENDED"])),
         )
         domain_counts = {
-            "total_prs": PurchaseRequisition.objects.filter(department__organization=scoped_org).count(),
-            "total_sourcing_events": SourcingEvent.objects.filter(requisition__department__organization=scoped_org).count(),
-            "total_bids": VendorBid.objects.filter(event__requisition__department__organization=scoped_org).count(),
+            "total_prs": PurchaseRequisition.objects.filter(
+                department__organization=scoped_org
+            ).count(),
+            "total_sourcing_events": SourcingEvent.objects.filter(
+                requisition__department__organization=scoped_org
+            ).count(),
+            "total_bids": VendorBid.objects.filter(
+                event__requisition__department__organization=scoped_org
+            ).count(),
             "total_pos": PurchaseOrder.objects.filter(
                 Q(cost_center__department__organization=scoped_org)
                 | Q(requisition__department__organization=scoped_org)
@@ -484,13 +546,31 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
             "open_exceptions_count": MatchException.objects.filter(
                 Q(invoice__po__cost_center__department__organization=scoped_org)
                 | Q(invoice__vendor__organization=scoped_org),
-                status="OPEN"
+                status="OPEN",
             ).count(),
             "suspended_vendors_count": v_stats["suspended"] or 0,
-            "overdue_obligations_count": ContractObligation.objects.filter(contract__vendor__organization=scoped_org, is_fulfilled=False, due_date__lt=timezone.now().date()).count(),
+            "overdue_obligations_count": ContractObligation.objects.filter(
+                contract__vendor__organization=scoped_org,
+                is_fulfilled=False,
+                due_date__lt=timezone.now().date(),
+            ).count(),
         }
     elif not is_auditor_or_admin:
-        domain_counts = {k: 0 for k in ["total_prs", "total_sourcing_events", "total_bids", "total_pos", "total_invoices", "total_contracts", "total_vendors", "open_exceptions_count", "suspended_vendors_count", "overdue_obligations_count"]}
+        domain_counts = {
+            k: 0
+            for k in [
+                "total_prs",
+                "total_sourcing_events",
+                "total_bids",
+                "total_pos",
+                "total_invoices",
+                "total_contracts",
+                "total_vendors",
+                "open_exceptions_count",
+                "suspended_vendors_count",
+                "overdue_obligations_count",
+            ]
+        }
     else:
         v_stats = Vendor.objects.aggregate(
             total=Count("id"),
@@ -506,7 +586,9 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
             "total_vendors": v_stats["total"] or 0,
             "open_exceptions_count": MatchException.objects.filter(status="OPEN").count(),
             "suspended_vendors_count": v_stats["suspended"] or 0,
-            "overdue_obligations_count": ContractObligation.objects.filter(is_fulfilled=False, due_date__lt=timezone.now().date()).count(),
+            "overdue_obligations_count": ContractObligation.objects.filter(
+                is_fulfilled=False, due_date__lt=timezone.now().date()
+            ).count(),
         }
 
     return {
@@ -523,13 +605,17 @@ def get_auditor_dashboard_data(period_days: int = 30, user=None, organization=No
     }
 
 
-def get_entity_audit_trail(target_model: str, target_object_id: str, organization=None) -> Dict[str, Any]:
+def get_entity_audit_trail(
+    target_model: str, target_object_id: str, organization=None
+) -> Dict[str, Any]:
     """
     Retrieves complete chronological audit log and approval actions for a specific entity.
     Enforces organization-level verification: returns is_unauthorized=True if target object
     belongs to a different organization.
     """
-    if organization and not is_entity_authorized_for_org(target_model, target_object_id, organization):
+    if organization and not is_entity_authorized_for_org(
+        target_model, target_object_id, organization
+    ):
         return {
             "target_model": target_model,
             "target_object_id": str(target_object_id),
@@ -557,11 +643,17 @@ def get_entity_audit_trail(target_model: str, target_object_id: str, organizatio
         pass
 
     if target_uuid:
-        appr_qs = ApprovalAction.objects.filter(
-            target_object_id=target_uuid,
-        ).select_related("actor", "policy_step").order_by("created_at")
+        appr_qs = (
+            ApprovalAction.objects.filter(
+                target_object_id=target_uuid,
+            )
+            .select_related("actor", "policy_step")
+            .order_by("created_at")
+        )
         if organization:
-            appr_qs = appr_qs.filter(Q(actor__organization=organization) | Q(created_by__organization=organization))
+            appr_qs = appr_qs.filter(
+                Q(actor__organization=organization) | Q(created_by__organization=organization)
+            )
         approvals = list(appr_qs)
 
     return {
@@ -587,7 +679,11 @@ def get_vendor_compliance_audit(
     Audits vendor onboarding, verification, KYC statuses, and risk profiles,
     strictly scoped to the authorized organization.
     """
-    qs = Vendor.objects.select_related("category").prefetch_related("documents", "contracts", "scorecards").all()
+    qs = (
+        Vendor.objects.select_related("category")
+        .prefetch_related("documents", "contracts", "scorecards")
+        .all()
+    )
 
     if organization:
         qs = qs.filter(organization=organization)
@@ -614,26 +710,39 @@ def get_vendor_compliance_audit(
     vendors_page = list(qs.order_by("-created_at")[offset : offset + limit])
 
     # Compute overall compliance statistics in a single aggregated query
-    base_v_qs = Vendor.objects.filter(organization=organization) if organization else Vendor.objects.all()
+    base_v_qs = (
+        Vendor.objects.filter(organization=organization) if organization else Vendor.objects.all()
+    )
     summary_qs = qs if (search or status or kyc_status) else base_v_qs
 
     v_stats = summary_qs.aggregate(
         total=Count("id"),
         active=Count("id", filter=Q(status=Vendor.STATUS_ACTIVE)),
-        suspended=Count("id", filter=Q(status__in=[Vendor.STATUS_ON_HOLD, Vendor.STATUS_SUSPENDED])),
-        draft_or_pending=Count("id", filter=Q(status__in=[Vendor.STATUS_DRAFT, Vendor.STATUS_SUBMITTED, Vendor.STATUS_KYC_REVIEW])),
+        suspended=Count(
+            "id", filter=Q(status__in=[Vendor.STATUS_ON_HOLD, Vendor.STATUS_SUSPENDED])
+        ),
+        draft_or_pending=Count(
+            "id",
+            filter=Q(
+                status__in=[Vendor.STATUS_DRAFT, Vendor.STATUS_SUBMITTED, Vendor.STATUS_KYC_REVIEW]
+            ),
+        ),
     )
     total_vendors = v_stats["total"] or 0
     active_vendors = v_stats["active"] or 0
     suspended_vendors = v_stats["suspended"] or 0
     draft_or_pending = v_stats["draft_or_pending"] or 0
 
-    kyc_verified_count = summary_qs.filter(
-        Q(documents__is_verified=True)
-        | Q(documents__review_status=VendorDocument.REVIEW_VERIFIED)
-        | Q(documents__status=VendorDocument.STATUS_VERIFIED)
-        | Q(status__in=[Vendor.STATUS_ACTIVE, Vendor.STATUS_APPROVED])
-    ).distinct().count()
+    kyc_verified_count = (
+        summary_qs.filter(
+            Q(documents__is_verified=True)
+            | Q(documents__review_status=VendorDocument.REVIEW_VERIFIED)
+            | Q(documents__status=VendorDocument.STATUS_VERIFIED)
+            | Q(status__in=[Vendor.STATUS_ACTIVE, Vendor.STATUS_APPROVED])
+        )
+        .distinct()
+        .count()
+    )
 
     compliance_rate = (
         round((active_vendors / total_vendors * 100), 2) if total_vendors > 0 else 100.0
@@ -644,7 +753,9 @@ def get_vendor_compliance_audit(
         docs = list(v.documents.all())
         total_docs = len(docs)
         verified_docs = sum(1 for d in docs if d.is_verified)
-        active_contracts_count = sum(1 for c in v.contracts.all() if c.status == Contract.STATUS_ACTIVE)
+        active_contracts_count = sum(
+            1 for c in v.contracts.all() if c.status == Contract.STATUS_ACTIVE
+        )
 
         is_kyc_verified = (total_docs > 0 and verified_docs == total_docs) or v.status in (
             Vendor.STATUS_ACTIVE,
@@ -658,7 +769,11 @@ def get_vendor_compliance_audit(
             kyc_status_display = "PENDING"
 
         category_name = v.category.name if v.category else "General"
-        scorecards_list = sorted(list(v.scorecards.all()), key=lambda s: s.created_at, reverse=True) if hasattr(v, "scorecards") else []
+        scorecards_list = (
+            sorted(list(v.scorecards.all()), key=lambda s: s.created_at, reverse=True)
+            if hasattr(v, "scorecards")
+            else []
+        )
         scorecard = scorecards_list[0] if scorecards_list else None
         perf_score = (
             scorecard.composite_score
@@ -730,7 +845,9 @@ def get_approval_history_audit(
     ).all()
 
     if organization:
-        qs = qs.filter(Q(actor__organization=organization) | Q(created_by__organization=organization))
+        qs = qs.filter(
+            Q(actor__organization=organization) | Q(created_by__organization=organization)
+        )
 
     if target_model:
         qs = qs.filter(target_model_name__iexact=target_model)
@@ -759,7 +876,13 @@ def get_approval_history_audit(
     actions_page = list(qs.order_by("-created_at")[offset : offset + limit])
 
     # Summary metrics scoped
-    base_appr_qs = ApprovalAction.objects.filter(Q(actor__organization=organization) | Q(created_by__organization=organization)) if organization else ApprovalAction.objects.all()
+    base_appr_qs = (
+        ApprovalAction.objects.filter(
+            Q(actor__organization=organization) | Q(created_by__organization=organization)
+        )
+        if organization
+        else ApprovalAction.objects.all()
+    )
     appr_stats = base_appr_qs.aggregate(
         total=Count("id"),
         approved=Count("id", filter=Q(action="APPROVED")),
@@ -895,17 +1018,23 @@ def get_sourcing_activity_audit(
             }
         )
 
-    base_se_qs = SourcingEvent.objects.filter(requisition__department__organization=organization) if organization else SourcingEvent.objects.all()
-    base_bids_qs = VendorBid.objects.filter(event__requisition__department__organization=organization) if organization else VendorBid.objects.all()
+    base_se_qs = (
+        SourcingEvent.objects.filter(requisition__department__organization=organization)
+        if organization
+        else SourcingEvent.objects.all()
+    )
+    base_bids_qs = (
+        VendorBid.objects.filter(event__requisition__department__organization=organization)
+        if organization
+        else VendorBid.objects.all()
+    )
 
     se_stats = base_se_qs.aggregate(
         total=Count("id"),
         awarded=Count("id", filter=Q(status=SourcingEvent.STATUS_AWARDED)),
         active_bidding=Count("id", filter=Q(status=SourcingEvent.STATUS_BID_WINDOW)),
     )
-    total_bids_submitted = base_bids_qs.filter(
-        status=VendorBid.STATUS_SUBMITTED
-    ).count()
+    total_bids_submitted = base_bids_qs.filter(status=VendorBid.STATUS_SUBMITTED).count()
 
     return {
         "summary": {
@@ -1034,14 +1163,31 @@ def get_po_changes_audit(
     total_count = qs.count()
     pos_page = list(qs.order_by(order_by_col)[offset : offset + limit])
 
-    base_po_qs = PurchaseOrder.objects.filter(
-        Q(cost_center__department__organization=organization)
-        | Q(requisition__department__organization=organization)
-        | Q(vendor__organization=organization)
-    ) if organization else PurchaseOrder.objects.all()
+    base_po_qs = (
+        PurchaseOrder.objects.filter(
+            Q(cost_center__department__organization=organization)
+            | Q(requisition__department__organization=organization)
+            | Q(vendor__organization=organization)
+        )
+        if organization
+        else PurchaseOrder.objects.all()
+    )
 
     # Dynamic summary computed in a single aggregated database query
-    summary_qs = qs if (search or status or version or compliance_check or min_amount or max_amount or start_date or end_date) else base_po_qs
+    summary_qs = (
+        qs
+        if (
+            search
+            or status
+            or version
+            or compliance_check
+            or min_amount
+            or max_amount
+            or start_date
+            or end_date
+        )
+        else base_po_qs
+    )
 
     po_stats = summary_qs.aggregate(
         total=Count("id"),
@@ -1157,12 +1303,18 @@ def get_invoice_exceptions_audit(
     exceptions_page = list(qs.order_by("-created_at")[offset : offset + limit])
 
     # Summary metrics scoped (dynamic over filtered set when filters applied, or overall)
-    base_exc_qs = MatchException.objects.filter(
-        Q(invoice__po__cost_center__department__organization=organization)
-        | Q(invoice__vendor__organization=organization)
-    ) if organization else MatchException.objects.all()
+    base_exc_qs = (
+        MatchException.objects.filter(
+            Q(invoice__po__cost_center__department__organization=organization)
+            | Q(invoice__vendor__organization=organization)
+        )
+        if organization
+        else MatchException.objects.all()
+    )
 
-    summary_qs = qs if (search or status or exception_type or start_date or end_date) else base_exc_qs
+    summary_qs = (
+        qs if (search or status or exception_type or start_date or end_date) else base_exc_qs
+    )
 
     exc_stats = summary_qs.aggregate(
         total=Count("id"),
@@ -1303,8 +1455,16 @@ def get_contract_changes_audit(
             }
         )
 
-    base_con_qs = Contract.objects.filter(vendor__organization=organization) if organization else Contract.objects.all()
-    base_ob_qs = ContractObligation.objects.filter(contract__vendor__organization=organization) if organization else ContractObligation.objects.all()
+    base_con_qs = (
+        Contract.objects.filter(vendor__organization=organization)
+        if organization
+        else Contract.objects.all()
+    )
+    base_ob_qs = (
+        ContractObligation.objects.filter(contract__vendor__organization=organization)
+        if organization
+        else ContractObligation.objects.all()
+    )
 
     con_stats = base_con_qs.aggregate(
         total=Count("id"),
@@ -1313,9 +1473,7 @@ def get_contract_changes_audit(
         total_val=Sum("contract_value"),
         active_val=Sum("contract_value", filter=Q(status=Contract.STATUS_ACTIVE)),
     )
-    overdue_ob_count = base_ob_qs.filter(
-        is_fulfilled=False, due_date__lt=today
-    ).count()
+    overdue_ob_count = base_ob_qs.filter(is_fulfilled=False, due_date__lt=today).count()
 
     total_val = con_stats["total_val"] or Decimal("0.00")
     active_val = con_stats["active_val"] or Decimal("0.00")
@@ -1375,13 +1533,20 @@ def get_security_events_audit(
 
     if organization:
         from apps.accounts.models import User
+
         org_users = list(User.objects.filter(organization=organization).values("id", "email"))
         org_user_ids = [str(u["id"]) for u in org_users]
         org_emails = [u["email"].lower() for u in org_users if u["email"]]
 
-        actor_match_q = Q(actor__organization=organization) | Q(actor__department__organization=organization)
-        target_user_q = Q(target_model="User", target_object_id__in=org_user_ids) | Q(target_model="User", target_object_id__in=org_emails)
-        null_actor_security_q = Q(actor__isnull=True) & (target_user_q | Q(new_state__email__in=org_emails))
+        actor_match_q = Q(actor__organization=organization) | Q(
+            actor__department__organization=organization
+        )
+        target_user_q = Q(target_model="User", target_object_id__in=org_user_ids) | Q(
+            target_model="User", target_object_id__in=org_emails
+        )
+        null_actor_security_q = Q(actor__isnull=True) & (
+            target_user_q | Q(new_state__email__in=org_emails)
+        )
 
         qs = qs.filter(actor_match_q | target_user_q | null_actor_security_q)
 

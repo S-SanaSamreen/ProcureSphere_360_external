@@ -19,6 +19,6 @@ access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"
 # Security & Process management
 proc_name = "procuresphere_gunicorn"
 daemon = False
-preload_app = False
+preload_app = os.environ.get("GUNICORN_PRELOAD", "true").lower() == "true"
 max_requests = 1000
 max_requests_jitter = 50

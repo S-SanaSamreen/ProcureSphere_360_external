@@ -127,22 +127,54 @@ def add_approval_step_service(
     return step
 
 
-def resolve_active_delegate(approver: User) -> User:
+def resolve_active_delegate(
+    approver: User, delegate_cache: Optional[Dict[Any, User]] = None
+) -> User:
     """
     Resolves if an approver has an active delegate for today's date.
     If active delegate exists, returns the delegate user; otherwise returns the original approver.
     """
-    today = timezone.now().date()
-    delegate_record = ApprovalDelegate.objects.filter(
-        approver=approver,
-        is_active=True,
-        start_date__lte=today,
-        end_date__gte=today,
-    ).first()
+    if delegate_cache is not None and approver.id in delegate_cache:
+        return delegate_cache[approver.id]
 
-    if delegate_record and delegate_record.delegate:
-        return delegate_record.delegate
-    return approver
+    today = timezone.now().date()
+    delegate_record = (
+        ApprovalDelegate.objects.select_related("delegate")
+        .filter(
+            approver=approver,
+            is_active=True,
+            start_date__lte=today,
+            end_date__gte=today,
+        )
+        .first()
+    )
+
+    resolved = (
+        delegate_record.delegate if (delegate_record and delegate_record.delegate) else approver
+    )
+    if delegate_cache is not None:
+        delegate_cache[approver.id] = resolved
+    return resolved
+
+
+def load_active_policies_for_module(module: str) -> List[ApprovalPolicy]:
+    """Load all active policies for a module with related rules/steps prefetched (1 batch)."""
+    return list(
+        ApprovalPolicy.objects.filter(module=module, is_active=True)
+        .select_related(
+            "organization",
+            "department",
+            "cost_center",
+            "exception_approver_role",
+            "exception_specific_approver",
+        )
+        .prefetch_related(
+            "departments",
+            "cost_centers",
+            "steps__approver_role",
+            "steps__specific_approver",
+        )
+    )
 
 
 def evaluate_approval_chain(
@@ -154,6 +186,8 @@ def evaluate_approval_chain(
     organization=None,
     missing_cost_center: bool = False,
     budget_exceeded: bool = False,
+    preloaded_policies: Optional[List[ApprovalPolicy]] = None,
+    delegate_cache: Optional[Dict[Any, User]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Evaluates server-side approval routing policies for a module & amount threshold.
@@ -177,28 +211,48 @@ def evaluate_approval_chain(
         ):
             organization = cost_center.department.organization
 
-    base_qs = (
-        ApprovalPolicy.objects.filter(
-            module=module,
-            is_active=True,
-            min_amount__lte=amount,
-        )
-        .filter(models.Q(max_amount__isnull=True) | models.Q(max_amount__gte=amount))
-        .prefetch_related(
-            "departments", "cost_centers", "steps__approver_role", "steps__specific_approver"
-        )
-    )
-
-    if organization:
-        policies = list(
-            base_qs.filter(
-                models.Q(organization=organization)
-                | models.Q(department__organization=organization)
-                | models.Q(organization__isnull=True, department__isnull=True)
+    if preloaded_policies is not None:
+        policies = [
+            p
+            for p in preloaded_policies
+            if p.module == module
+            and p.is_active
+            and p.min_amount <= amount
+            and (p.max_amount is None or p.max_amount >= amount)
+            and (
+                not organization
+                or p.organization_id == organization.id
+                or (
+                    p.department_id
+                    and getattr(p.department, "organization_id", None) == organization.id
+                )
+                or (p.organization_id is None and p.department_id is None)
+            )
+        ]
+    else:
+        base_qs = (
+            ApprovalPolicy.objects.filter(
+                module=module,
+                is_active=True,
+                min_amount__lte=amount,
+            )
+            .filter(models.Q(max_amount__isnull=True) | models.Q(max_amount__gte=amount))
+            .select_related("exception_approver_role", "exception_specific_approver")
+            .prefetch_related(
+                "departments", "cost_centers", "steps__approver_role", "steps__specific_approver"
             )
         )
-    else:
-        policies = list(base_qs)
+
+        if organization:
+            policies = list(
+                base_qs.filter(
+                    models.Q(organization=organization)
+                    | models.Q(department__organization=organization)
+                    | models.Q(organization__isnull=True, department__isnull=True)
+                )
+            )
+        else:
+            policies = list(base_qs)
 
     def _policy_rank(policy):
         policy_steps = sorted(policy.steps.all(), key=lambda s: s.step_number)
@@ -315,11 +369,7 @@ def evaluate_approval_chain(
     if not selected_policy:
         return []
 
-    steps = list(
-        selected_policy.steps.select_related("approver_role", "specific_approver").order_by(
-            "step_number"
-        )
-    )
+    steps = sorted(selected_policy.steps.all(), key=lambda s: s.step_number)
     if not steps:
         return []
 
@@ -327,7 +377,9 @@ def evaluate_approval_chain(
     for step in steps:
         effective_user = None
         if step.specific_approver:
-            effective_user = resolve_active_delegate(step.specific_approver)
+            effective_user = resolve_active_delegate(
+                step.specific_approver, delegate_cache=delegate_cache
+            )
         chain.append(
             {
                 "step_number": step.step_number,
@@ -396,7 +448,8 @@ def evaluate_approval_chain(
                 effective_exc_user = None
                 if selected_policy.exception_specific_approver:
                     effective_exc_user = resolve_active_delegate(
-                        selected_policy.exception_specific_approver
+                        selected_policy.exception_specific_approver,
+                        delegate_cache=delegate_cache,
                     )
 
                 exc_step_dict = {

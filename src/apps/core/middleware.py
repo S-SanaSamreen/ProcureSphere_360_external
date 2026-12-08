@@ -1,8 +1,34 @@
 import threading
 import uuid
 
+from django.contrib.sessions.middleware import SessionMiddleware
+
 # Thread-local storage for request correlation context
 _request_context = threading.local()
+
+_STATELESS_EXEMPT_PREFIXES = (
+    "/health",
+    "/readyz",
+    "/static/",
+    "/favicon.ico",
+    "/robots.txt",
+    "/sitemap.xml",
+)
+
+
+class StatelessSkipSessionMiddleware(SessionMiddleware):
+    """Avoids loading or writing session rows on stateless liveness/static endpoints."""
+
+    def process_request(self, request):
+        if request.path.startswith(_STATELESS_EXEMPT_PREFIXES):
+            request.session = self.SessionStore(None)
+            return None
+        return super().process_request(request)
+
+    def process_response(self, request, response):
+        if request.path.startswith(_STATELESS_EXEMPT_PREFIXES) or not hasattr(request, "session"):
+            return response
+        return super().process_response(request, response)
 
 
 def get_current_request_id():
@@ -107,6 +133,10 @@ class AuditContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path.startswith(_STATELESS_EXEMPT_PREFIXES):
+            _request_context.user = None
+            return self.get_response(request)
+
         if hasattr(request, "user") and request.user.is_authenticated:
             _request_context.user = request.user
         else:
@@ -148,7 +178,9 @@ class SecurityHeadersMiddleware:
             response["X-Content-Type-Options"] = "nosniff"
 
         # Prevent browser/proxy caching for authenticated requests (DEF-RBAC-014)
-        if getattr(request, "user", None) and request.user.is_authenticated:
+        is_stateless_path = request.path.startswith(_STATELESS_EXEMPT_PREFIXES)
+        user = None if is_stateless_path else getattr(request, "user", None)
+        if user and user.is_authenticated:
             response["Cache-Control"] = "no-cache, no-store, must-revalidate, private"
             response["Pragma"] = "no-cache"
             response["Expires"] = "0"
@@ -159,11 +191,7 @@ class SecurityHeadersMiddleware:
                 response.cookies["sessionid"]["secure"] = True
 
         # Prevent browser back/forward cache (bfcache) from restoring sensitive authenticated dashboards
-        if (
-            hasattr(request, "user")
-            and request.user.is_authenticated
-            and not request.path.startswith("/static/")
-        ):
+        if not is_stateless_path and user and user.is_authenticated:
             response["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
             response["Pragma"] = "no-cache"
             response["Expires"] = "0"
@@ -214,13 +242,13 @@ class VendorPortalIsolationMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path.startswith(_STATELESS_EXEMPT_PREFIXES):
+            return self.get_response(request)
         user = getattr(request, "user", None)
         if user and user.is_authenticated and not user.is_superuser:
             from apps.accounts.models import Role
 
-            role_code = getattr(user, "role_code", None) or (
-                user.role.code if hasattr(user, "role") and user.role else None
-            )
+            role_code = getattr(user, "role_code", None)
             is_vendor = getattr(user, "is_vendor", False) or (role_code == Role.VENDOR_USER)
 
             if is_vendor:

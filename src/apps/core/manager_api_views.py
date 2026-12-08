@@ -63,22 +63,53 @@ class ManagerKPIsAPIView(APIView):
             pending_awards_qs = pending_awards_qs.none()
         pending_awards_count = pending_awards_qs.count()
 
-        # 2. PR Bottlenecks & Aging (>3 days or pending review)
-        pending_prs_qs = PurchaseRequisition.objects.filter(
-            status__in=[
-                PurchaseRequisition.STATUS_SUBMITTED,
-                PurchaseRequisition.STATUS_MANAGER_REVIEW,
-                PurchaseRequisition.STATUS_BUDGET_REVIEW,
-            ]
+        # 2. PR Bottlenecks, Pending Approvals, and Budget Overruns (single aggregated query)
+        prs_base_qs = (
+            PurchaseRequisition.objects.filter(department__organization=org)
+            if org
+            else PurchaseRequisition.objects.all()
         )
-        if org:
-            pending_prs_qs = pending_prs_qs.filter(department__organization=org)
-        pr_bottlenecks_count = pending_prs_qs.count()
-        pr_bottlenecks_value = pending_prs_qs.aggregate(total=Sum("total_amount"))[
-            "total"
-        ] or Decimal("0.00")
+        pr_aggs = prs_base_qs.aggregate(
+            bottlenecks_count=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        PurchaseRequisition.STATUS_SUBMITTED,
+                        PurchaseRequisition.STATUS_MANAGER_REVIEW,
+                        PurchaseRequisition.STATUS_BUDGET_REVIEW,
+                    ]
+                ),
+            ),
+            bottlenecks_value=Sum(
+                "total_amount",
+                filter=Q(
+                    status__in=[
+                        PurchaseRequisition.STATUS_SUBMITTED,
+                        PurchaseRequisition.STATUS_MANAGER_REVIEW,
+                        PurchaseRequisition.STATUS_BUDGET_REVIEW,
+                    ]
+                ),
+            ),
+            pending_approvals_count=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        PurchaseRequisition.STATUS_SUBMITTED,
+                        PurchaseRequisition.STATUS_MANAGER_REVIEW,
+                    ]
+                ),
+            ),
+            budget_overruns_count=Count(
+                "id",
+                filter=Q(status=PurchaseRequisition.STATUS_BUDGET_REVIEW),
+            ),
+        )
+        pr_bottlenecks_count = pr_aggs["bottlenecks_count"] or 0
+        pr_bottlenecks_value = pr_aggs["bottlenecks_value"] or Decimal("0.00")
+        pending_approvals_count = pr_aggs["pending_approvals_count"] or 0
+        budget_overruns_count = pr_aggs["budget_overruns_count"] or 0
 
-        # 3. Active Purchase Orders
+        # 3. Active Purchase Orders (single aggregated query)
         active_pos_qs = PurchaseOrder.objects.filter(
             status__in=[
                 PurchaseOrder.STATUS_ISSUED,
@@ -88,10 +119,9 @@ class ManagerKPIsAPIView(APIView):
         )
         if org:
             active_pos_qs = active_pos_qs.filter(cost_center__department__organization=org)
-        active_pos_count = active_pos_qs.count()
-        active_pos_value = active_pos_qs.aggregate(total=Sum("total_amount"))["total"] or Decimal(
-            "0.00"
-        )
+        po_aggs = active_pos_qs.aggregate(count=Count("id"), total=Sum("total_amount"))
+        active_pos_count = po_aggs["count"] or 0
+        active_pos_value = po_aggs["total"] or Decimal("0.00")
 
         # 4. High-Risk & Suspended Vendors
         # High risk records or vendors currently on hold/suspended
@@ -129,12 +159,12 @@ class ManagerKPIsAPIView(APIView):
         allocated_budget = budget_qs.aggregate(total=Sum("allocated_amount"))["total"] or Decimal(
             "0.00"
         )
-        committed_spend = spend_qs.filter(entry_type=SpendLedger.ENTRY_COMMITMENT).aggregate(
-            total=Sum("amount")
-        )["total"] or Decimal("0.00")
-        actual_spend = spend_qs.filter(entry_type=SpendLedger.ENTRY_ACTUAL).aggregate(
-            total=Sum("amount")
-        )["total"] or Decimal("0.00")
+        spend_aggs = spend_qs.aggregate(
+            committed=Sum("amount", filter=Q(entry_type=SpendLedger.ENTRY_COMMITMENT)),
+            actual=Sum("amount", filter=Q(entry_type=SpendLedger.ENTRY_ACTUAL)),
+        )
+        committed_spend = spend_aggs["committed"] or Decimal("0.00")
+        actual_spend = spend_aggs["actual"] or Decimal("0.00")
 
         # 7. Sourcing Events & Supplier Performance
         open_sourcing_qs = SourcingEvent.objects.filter(
@@ -163,25 +193,7 @@ class ManagerKPIsAPIView(APIView):
             )
         open_invoice_exceptions = exceptions_qs.count()
 
-        # 10. Core 4-Pillar Governance Metrics (HPE-PRD-2026-PRD001 Section 3.2)
-        # Pillar 1: Approval Oversight
-        pending_approvals_qs = PurchaseRequisition.objects.filter(
-            status__in=[
-                PurchaseRequisition.STATUS_SUBMITTED,
-                PurchaseRequisition.STATUS_MANAGER_REVIEW,
-            ]
-        )
-        if org:
-            pending_approvals_qs = pending_approvals_qs.filter(department__organization=org)
-        pending_approvals_count = pending_approvals_qs.count()
-
-        # Pillar 2: Policy Exceptions (Budget overruns + 3-way invoice match exceptions)
-        budget_review_prs_qs = PurchaseRequisition.objects.filter(
-            status=PurchaseRequisition.STATUS_BUDGET_REVIEW
-        )
-        if org:
-            budget_review_prs_qs = budget_review_prs_qs.filter(department__organization=org)
-        budget_overruns_count = budget_review_prs_qs.count()
+        # 10. Policy Exceptions (Budget overruns + 3-way invoice match exceptions)
         policy_exceptions_count = budget_overruns_count + open_invoice_exceptions
 
         # Budget Utilization & Available Calculations
